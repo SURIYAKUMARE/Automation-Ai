@@ -17,7 +17,9 @@ function trustedOrigin(value: string | undefined, production: boolean): string |
 export function getCanonicalAppOrigin(req: NextRequest): string {
   const production = process.env.NODE_ENV === 'production';
   for (const configured of [process.env.APP_URL, process.env.NEXT_PUBLIC_APP_URL]) {
-    const origin = trustedOrigin(configured, production);
+    // A locally hosted production build may have an explicitly configured loopback origin.
+    const localBuild = !process.env.VERCEL && ['localhost', '127.0.0.1', '[::1]'].includes(req.nextUrl.hostname);
+    const origin = trustedOrigin(configured, production && !localBuild);
     if (origin) return origin;
   }
 
