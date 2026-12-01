@@ -325,8 +325,9 @@ export default function PublishingCalendarPage() {
                   {/* Scheduled Items in cell */}
                   <div className="space-y-1 overflow-hidden grow">
                     {items.slice(0, view === "day" ? items.length : 3).map((post) => (
-                      <div
+                      <button
                         key={post.id}
+                        type="button"
                         title={post.title}
                         draggable
                         onDragStart={(e) => {
@@ -338,15 +339,15 @@ export default function PublishingCalendarPage() {
                           setEdit(post);
                           setTime(format(new Date(post.scheduled_for), "yyyy-MM-dd'T'HH:mm"));
                         }}
-                        className="p-1 rounded-lg border border-indigo-500/20 bg-indigo-500/10 hover:bg-indigo-500/20 text-foreground cursor-grab active:cursor-grabbing text-[10px] font-medium transition-colors flex items-center gap-1"
+                        className="w-full p-1 text-left rounded-lg border border-indigo-500/20 bg-indigo-500/10 hover:bg-indigo-500/20 text-foreground cursor-grab active:cursor-grabbing text-[10px] font-medium transition-colors flex items-center gap-1"
                       >
-                        <div className="flex -space-x-1 shrink-0">
+                        <span aria-hidden="true" className="flex -space-x-1 shrink-0">
                           {post.target_platforms.map((p) => (
                             <PlatformIcon key={p} platform={p} className="h-3 w-3 rounded-full border border-card shadow-2xs" />
                           ))}
-                        </div>
+                        </span>
                         <span className="truncate">{post.title}</span>
-                      </div>
+                      </button>
                     ))}
                     {items.length > 3 && view !== "day" && (
                       <span className="text-[9px] text-muted-foreground block text-center font-mono">

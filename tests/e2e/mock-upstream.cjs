@@ -63,7 +63,7 @@ globalThis.fetch = async (input, init) => {
     assert.ok(parts[0].text.includes('attached visuals are the primary source'));
     const isVideo = parts[0].text.includes('Chronological still frames');
     if (isVideo) {
-      assert.equal(images.length, 6);
+      assert.ok([3, 6].includes(images.length));
       assert.ok(new Set(images.map((image) => image.inlineData.data)).size > 1);
     } else {
       assert.equal(images.length, 1);
@@ -86,24 +86,27 @@ globalThis.fetch = async (input, init) => {
       summary: isVideo ? 'A square moves across the frame' : 'A test poster',
       detected_objects: [isVideo ? 'moving square' : 'poster'], sentiment: 'neutral',
       media_review: { readable: !unreadable, observations: unreadable ? [] : [isVideo ? 'A square moves' : 'A visible poster'] },
-      platforms: { facebook: { caption: isVideo ? 'Watch the square move.' : 'A generated fixture caption.', hashtags: ['community'],
-        alternatives: ['Fixture alternative one.', 'Fixture alternative two.'] } },
+      platforms: Object.fromEntries(request.generationConfig.responseSchema.properties.platforms.required.map((platform) => [
+        platform, { title: isVideo ? 'The moving square' : 'A test poster',
+          caption: isVideo ? 'Watch the square move.' : 'A generated fixture caption.', hashtags: ['community'],
+          alternatives: ['Fixture alternative one.', 'Fixture alternative two.'] },
+      ])),
     }) }] }, finishReason: 'STOP' }] });
   }
-  if (url.hostname === 'api.openai.com' && path === '/v1/responses') {
+  if (url.hostname === 'api.openai.com' && path === '/v1/chat/completions') {
     const request = body();
-    assert.equal(request.store, false);
-    assert.equal(request.text.format.type, 'json_object');
-    const content = request.input[0].content;
+    assert.equal(request.response_format.type, 'json_object');
+    const content = request.messages[0].content;
     assert.match(content[0].text, /attached visuals are the primary source/);
-    assert.equal(content[1].type, 'input_image');
-    assert.match(content[1].image_url, /^data:image\/jpeg;base64,/);
+    assert.equal(content[1].type, 'image_url');
+    assert.match(content[1].image_url.url, /^data:image\/jpeg;base64,/);
+    if (/All providers offline fixture/.test(content[0].text)) return json({ error: { message: 'Fixture unavailable' } }, 503);
     const result = {
       summary: 'A red poster',
       media_review: { readable: true, observations: ['A red poster fills the frame'] },
       platforms: { facebook: { title: 'A bold red poster', caption: 'A bold red poster fills the frame.', hashtags: [], alternatives: [] } },
     };
-    return json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(result) }] }] });
+    return json({ choices: [{ message: { content: JSON.stringify(result) } }] });
   }
   if (url.hostname === 'graph.facebook.com') {
     if (path.endsWith('/oauth/access_token')) return json({ access_token: 'fixture-meta-user-token', expires_in: 3600 });

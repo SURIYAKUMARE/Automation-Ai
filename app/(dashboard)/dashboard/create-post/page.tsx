@@ -452,9 +452,6 @@ export default function CreatePostPage() {
     const objectUrl = URL.createObjectURL(file);
     setMediaPreview(objectUrl);
 
-    // Pre-upload media in background so it's ready when user clicks publish
-    void storeFile(file).then((id) => setSavedAssetId(id)).catch(() => {});
-
     if (uploadPublishing && !draftId) void publishUpload(file);
     else if (autoGenerate) {
       destinationChosen.current = true;
@@ -534,19 +531,11 @@ export default function CreatePostPage() {
         : (["instagram", "facebook", "linkedin", "whatsapp"] as ActivePlatform[]);
     }
 
-    const cleanFileName = attachedFile?.name
-      ? attachedFile.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ")
-      : (selectedFile?.name ? selectedFile.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ") : "");
-
-    const fallbackPrompt = cleanFileName
-      ? (isVid
-          ? `Topic: ${cleanFileName}. Create an engaging viral video caption, catchy hook, video title, and hashtags`
-          : `Topic: ${cleanFileName}. Create an engaging photo caption, storytelling headline, and hashtags`)
-      : (isVid
-          ? "Create an engaging viral video caption, catchy hook, video title, and hashtags for our latest highlights and achievements"
-          : "Create an engaging social media post highlighting our latest announcements, achievements, and community updates");
-
-    const effectivePrompt = topicPrompt.trim() || fallbackPrompt;
+    const effectivePrompt = attachedFile ? undefined : topicPrompt.trim() || undefined;
+    if (!file && !savedAssetId && !effectivePrompt) {
+      toast.error('Attach media or add context to generate a caption.');
+      return;
+    }
 
     setIsGenerating(true);
     const notice = toast.loading(isVid ? "Generating video captions, titles & hashtags..." : "Generating photo captions & hashtags...");
@@ -569,7 +558,6 @@ export default function CreatePostPage() {
           ...media,
           isMediaVideo: isVid,
           prompt: effectivePrompt,
-          userPrompt: effectivePrompt,
           language,
           tone,
           captionLength,
@@ -588,13 +576,9 @@ export default function CreatePostPage() {
           const variant = result.variants[p];
           if (variant) {
             const tags = (variant.hashtags || []).map((t: string) => (t.startsWith("#") ? t : `#${t}`)).join(" ");
-            const captionWithHashtags = tags && !variant.caption.includes("#")
-              ? `${variant.caption}\n\n${tags}`
-              : variant.caption;
             updated[p] = {
               ...variant,
               title: variant.title || previous[p].title || result.data.summary?.slice(0, 100),
-              caption: captionWithHashtags,
               hashtags: tags,
               youtubePrivacy: previous[p].youtubePrivacy,
             };
@@ -616,8 +600,12 @@ export default function CreatePostPage() {
       toast.error("Select at least one destination platform.");
       return;
     }
+    if (!isDraft && selectedPlatforms.includes("whatsapp") && (isScheduled || review || queueNext)) {
+      toast.error("Remove WhatsApp from this post to schedule it or send it for approval.");
+      return;
+    }
     const ytVideoTitle = platformContents.youtube.title?.trim() || topicPrompt.trim();
-    let uploadFile = selectedFile;
+    const uploadFile = selectedFile;
     if (!isDraft) {
       const missing = selectedPlatforms.find((p) => !platformContents[p].caption.trim());
       if (missing) {
@@ -639,7 +627,7 @@ export default function CreatePostPage() {
         toast.error("YouTube requires a video title.");
         return;
       }
-      if (customSchedule && (!scheduledDateTime || new Date(scheduledDateTime).getTime() <= Date.now())) {
+      if (customSchedule && (!scheduledDateTime || !Number.isFinite(Date.parse(scheduledDateTime)))) {
         toast.error("Choose a future schedule date and time.");
         return;
       }
@@ -703,7 +691,8 @@ export default function CreatePostPage() {
         return;
       }
 
-      const postTitle = ytVideoTitle || platformContents[activeTab].caption.slice(0, 50) || "Social Post";
+      const postTitle = (selectedPlatforms.includes("youtube") ? ytVideoTitle : platformContents[activeTab].title?.trim()) ||
+        platformContents[activeTab].caption.slice(0, 50) || "Social Post";
 
       // If social platforms are selected, persist campaign via posts API
       let data: any = null;
@@ -718,6 +707,7 @@ export default function CreatePostPage() {
             replaceDraft: Boolean(draftId),
             requestId: draftId || undefined,
             publishingMode: review ? "manual_approval" : "automatic",
+            queueNext,
             targetPlatforms: socialPlatforms,
             accountIds: targets.map((t) => t.social_account_id),
             mediaAssetId: mediaAssetId || null,
@@ -738,7 +728,8 @@ export default function CreatePostPage() {
       if (hasWhatsApp && !isDraft) {
         try {
           const waAccount = accounts.find((a) => a.platform === "whatsapp");
-          const waPhone = waAccount?.account_handle?.replace(/\D/g, "") || "919445648373";
+          const waPhone = waAccount?.account_handle?.replace(/\D/g, "");
+          if (!waPhone) throw new Error("Reconnect the WhatsApp destination before sending.");
           const waText = platformContents.whatsapp.caption.trim() ||
                          platformContents[activeTab]?.caption?.trim() ||
                          topicPrompt.trim();
@@ -766,17 +757,19 @@ export default function CreatePostPage() {
       }
 
       if (!hasSocial && hasWhatsApp) {
-        toast.success(waDispatched ? "Message dispatched via OpenWA WhatsApp!" : "Message queued for WhatsApp via OpenWA!", { id: notice });
+        if (waDispatched) toast.success("WhatsApp message sent", { id: notice });
+        else toast.error("WhatsApp did not confirm the send. Check the connection and try again.", { id: notice });
         router.push("/dashboard/whatsapp");
         return;
       }
 
-      const channelNames = selectedPlatforms.map((p) => PLATFORMS.find((pl) => pl.id === p)?.name || p).join(", ");
       toast.success(
-        isDraft ? "Draft saved" : customSchedule ? "Post scheduled" : `Post published across ${channelNames}`,
+        isDraft ? "Draft saved" : review ? "Post sent for approval" :
+          customSchedule || queueNext ? "Post scheduled" : "Post queued for publishing",
         { id: notice }
       );
-      router.push("/dashboard/history");
+      router.push(isDraft ? "/dashboard/drafts" : review ? "/dashboard/approvals" :
+        queueNext ? "/dashboard/queue" : "/dashboard/history");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not complete operation", { id: notice });
     } finally {
@@ -974,6 +967,10 @@ export default function CreatePostPage() {
               />
             </div>
 
+            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+              <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} />
+              <span>Send to Approval Center</span>
+            </label>
             {isScheduled && (
               <div className="space-y-3 pt-1">
                 <div className="space-y-1">
@@ -985,16 +982,6 @@ export default function CreatePostPage() {
                     className="text-xs font-mono rounded-lg h-8"
                   />
                 </div>
-
-                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={review}
-                    onChange={(e) => setReview(e.target.checked)}
-                    className="rounded border-border text-indigo-600"
-                  />
-                  <span>Send to Approval Center</span>
-                </label>
 
                 {!review && (
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -1658,11 +1645,20 @@ export default function CreatePostPage() {
               <span>
                 {isPublishing
                   ? "Publishing..."
+                  : review
+                  ? "Send for approval"
                   : isScheduled
                   ? "Schedule Post"
                   : "Publish Now"}
               </span>
             </Button>
+
+            {!isScheduled && !review && !selectedPlatforms.includes("whatsapp") && (
+              <Button type="button" variant="outline" className="w-full" disabled={isPublishing || isGenerating}
+                onClick={() => void handleSubmit(false, true)}>
+                Add to queue
+              </Button>
+            )}
 
             <Button
               type="button"

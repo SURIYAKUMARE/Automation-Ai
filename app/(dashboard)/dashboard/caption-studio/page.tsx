@@ -56,16 +56,23 @@ export default function AICaptionStudioPage() {
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
   const [activePlatformTab, setActivePlatformTab] = React.useState<SocialPlatform>("instagram");
   const [savedHistory, setSavedHistory] = React.useState<SavedSnippet[]>([]);
+  const [historyKey, setHistoryKey] = React.useState<string>();
   const [showHistory, setShowHistory] = React.useState(false);
 
-  // Load saved history from localStorage
   React.useEffect(() => {
-    try {
-      const stored = localStorage.getItem("socialsync_saved_captions");
-      if (stored) setSavedHistory(JSON.parse(stored));
-    } catch {
-      // ignore
-    }
+    const controller = new AbortController();
+    fetch("/api/auth/session", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const { user } = await response.json();
+        if (typeof user?.id !== "string" || controller.signal.aborted) return;
+        const key = "socialsync_saved_captions:" + user.id;
+        const stored = localStorage.getItem(key);
+        setSavedHistory(stored ? JSON.parse(stored) : []);
+        setHistoryKey(key);
+      })
+      .catch(() => {});
+    return () => controller.abort();
   }, []);
 
   React.useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
@@ -127,9 +134,10 @@ export default function AICaptionStudioPage() {
   };
 
   const saveToHistory = (platform: SocialPlatform, caption: string, hashtags: string[], title?: string) => {
+    if (!historyKey) return;
     const tags = hashtags.map((t) => (t.startsWith("#") ? t : `#${t}`)).join(" ");
     const snippet: SavedSnippet = {
-      id: Date.now().toString(),
+      id: crypto.randomUUID(),
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       platform,
       title,
@@ -139,7 +147,7 @@ export default function AICaptionStudioPage() {
     const updated = [snippet, ...savedHistory.slice(0, 19)];
     setSavedHistory(updated);
     try {
-      localStorage.setItem("socialsync_saved_captions", JSON.stringify(updated));
+      localStorage.setItem(historyKey, JSON.stringify(updated));
     } catch {
       // ignore
     }
@@ -147,10 +155,11 @@ export default function AICaptionStudioPage() {
   };
 
   const deleteSavedSnippet = (id: string) => {
+    if (!historyKey) return;
     const updated = savedHistory.filter((s) => s.id !== id);
     setSavedHistory(updated);
     try {
-      localStorage.setItem("socialsync_saved_captions", JSON.stringify(updated));
+      localStorage.setItem(historyKey, JSON.stringify(updated));
     } catch {
       // ignore
     }
@@ -571,6 +580,7 @@ export default function AICaptionStudioPage() {
                             size="sm"
                             variant="outline"
                             onClick={() => saveToHistory(activePlatformTab, variant.caption, variant.hashtags || [], variant.title)}
+                            disabled={!historyKey}
                             className="text-xs h-8 gap-1.5 rounded-lg border-border"
                           >
                             <Bookmark className="size-3.5 text-muted-foreground" />

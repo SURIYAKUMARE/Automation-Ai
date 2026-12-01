@@ -51,15 +51,10 @@ export async function prepareMediaPreview(file: Blob, isVideo = file.type.starts
   let video: HTMLVideoElement | undefined;
   try {
     if (!isVideo) {
-      try {
-        const image = new Image();
-        image.src = url;
-        await image.decode();
-        return { mediaBase64: makeImagePreview(image, image.naturalWidth, image.naturalHeight, 2400, photoBudget), mimeType: 'image/jpeg', isMediaVideo: false };
-      } catch (imgErr) {
-        console.warn('Could not extract browser canvas preview for photo, continuing with prompt context:', imgErr);
-        return { mimeType: 'image/jpeg', isMediaVideo: false };
-      }
+      const image = new Image();
+      image.src = url;
+      await image.decode().catch(() => { throw new Error('The browser cannot read this photo. Try a JPEG, PNG or WebP export.'); });
+      return { mediaBase64: makeImagePreview(image, image.naturalWidth, image.naturalHeight, 2400, photoBudget), mimeType: 'image/jpeg', isMediaVideo: false };
     }
 
     try {
@@ -83,10 +78,10 @@ export async function prepareMediaPreview(file: Blob, isVideo = file.type.starts
         }
         if (frames.length > 0) return { mediaFrames: frames, isMediaVideo: true };
       }
-    } catch (videoProbeErr) {
-      console.warn('Could not extract browser frames from video, continuing with prompt context:', videoProbeErr);
+    } catch {
+      throw new Error('The browser cannot read this video. Try an MP4 or WebM export.');
     }
-    return { isMediaVideo: true };
+    throw new Error('The video has no readable duration. Try exporting it again.');
   } finally {
     if (video) {
       video.removeAttribute('src');

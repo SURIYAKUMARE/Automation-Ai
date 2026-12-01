@@ -96,7 +96,7 @@ test('production HTTP workflow with mocked providers', { timeout: 55_000 }, asyn
   await request('/api/ai/generate', { status: 401, json: { prompt: 'test' }, headers: { Origin: 'https://different.test' } });
   await request('/api/ai/generate', { status: 401, json: { prompt: 'test' }, headers: { Origin: 'https://different-workspace.vercel.app' } });
   const studio = await request('/dashboard/create-post');
-  assert.match(await studio.text(), /Create a post/);
+  assert.ok(/Create Post/.test(await studio.text()), 'Create Post must render for an authenticated user');
 
   const picture = await fixturePhoto();
   const form = new FormData();
@@ -160,6 +160,15 @@ test('OpenAI generates media-grounded titles and captions when Gemini is unavail
   assert.equal(result.source, 'OpenAI');
   assert.equal(result.variants.facebook.title, 'A bold red poster');
   assert.match(result.variants.facebook.caption, /red poster/);
+  const offline = await fetch(origin + '/api/ai/generate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: login.headers.get('set-cookie').split(';')[0] },
+    body: JSON.stringify({
+      mediaBase64: (await fixturePhoto()).toString('base64'), mimeType: 'image/jpeg',
+      targetPlatforms: ['facebook'], prompt: 'All providers offline fixture.',
+    }),
+  });
+  assert.equal(offline.status, 502);
+  assert.equal((await offline.json()).variants, undefined);
 });
 
 test('signed-in users can connect and verify their own social accounts', { timeout: 55_000 }, async (t) => {
@@ -287,7 +296,12 @@ test('approved upload automation analyzes original bytes and queues only once', 
   const duplicate = await json('/api/automation/uploads', { mediaAssetId: asset.id }, 200);
   assert.equal(duplicate.post.id, queued.post.id);
   assert.equal(duplicate.duplicate, true);
-  const worker = async () => (await fetch(origin + '/api/scheduler/execute', { headers: { Authorization: 'Bearer ' + workerSecret } })).json();
+  const worker = async () => {
+    const response = await fetch(origin + '/api/scheduler/execute', { headers: { Authorization: 'Bearer ' + workerSecret } });
+    const json = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(json));
+    return json;
+  };
   assert.equal((await worker()).executedCount, 1);
   assert.equal((await worker()).executedCount, 0);
 });
@@ -303,9 +317,9 @@ test('Caption Studio automatically generates new copy when the photo changes', {
   await page.locator('input[type=email]').fill('fixture@test.invalid');
   await page.locator('input[type=password]').fill('fixture-password');
   await page.locator('button[type=submit]').click();
-  await page.waitForURL('**/dashboard');
+  await page.waitForURL('**/dashboard', { waitUntil: 'domcontentloaded' });
   await page.goto(origin + '/dashboard/caption-studio');
-  await page.getByLabel('Optional context').fill('Write about an enterprise software launch.');
+  await page.getByLabel('Context / Topic Prompt').fill('Write about an enterprise software launch.');
   const file = page.locator('#studio-file-upload');
   async function uploadPhoto(buffer) {
     const response = page.waitForResponse((result) => result.url() === origin + '/api/ai/generate');
@@ -323,9 +337,9 @@ test('Caption Studio automatically generates new copy when the photo changes', {
 
   await page.goto(origin + '/dashboard/create-post');
   await page.getByRole('checkbox', { name: 'Fixture Page' }).waitFor();
-  await page.getByPlaceholder(/^Topic or context/).fill('Write about an enterprise software launch.');
+  await page.getByPlaceholder(/^Topic, angle/).fill('Write about an enterprise software launch.');
   const composition = page.waitForResponse((result) => result.url() === origin + '/api/ai/generate');
-  await page.locator('input[type=file]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: blue });
+  await page.locator('input[type=file][accept="image/jpeg,image/png,image/webp"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: blue });
   const composed = await composition;
   assert.equal(composed.status(), 200, await composed.text());
   const { variants } = await composed.json();
@@ -345,12 +359,14 @@ test('mobile browser reviews, approves and tracks an uploaded post', { timeout: 
   await page.locator('input[type=email]').fill('fixture@test.invalid');
   await page.locator('input[type=password]').fill('fixture-password');
   await page.locator('button[type=submit]').click();
-  await page.waitForURL('**/dashboard');
-  await page.getByRole('heading', { name: 'Publishing overview' }).waitFor();
+  await page.waitForURL('**/dashboard', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('dialog').getByRole('link', { name: 'Create post' }).click();
   await page.waitForURL('**/dashboard/create-post');
   await page.getByRole('checkbox', { name: 'Fixture Page' }).waitFor();
+  await page.getByLabel('Send to Approval Center').check();
+  await page.getByRole('button', { name: '2. Media & Captions' }).click();
   const video = await page.evaluate(async () => {
     const canvas = document.createElement('canvas');
     canvas.width = 96;
@@ -374,20 +390,21 @@ test('mobile browser reviews, approves and tracks an uploaded post', { timeout: 
     stream.getTracks().forEach((track) => track.stop());
     return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
   });
-  await page.locator('input[type=file]').setInputFiles({ name: 'moving-square.webm', mimeType: 'video/webm', buffer: Buffer.from(video) });
-  await page.getByText('A square moves across the frame', { exact: true }).waitFor();
+  await page.locator('input[type=file][accept^="video/mp4"]').setInputFiles({ name: 'moving-square.webm', mimeType: 'video/webm', buffer: Buffer.from(video) });
+  const caption = page.getByPlaceholder('Write your post caption...');
+  await page.waitForFunction(() => document.querySelector('textarea[placeholder="Write your post caption..."]')?.value === 'Watch the square move.');
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  assert.equal(await page.getByText('A square moves across the frame', { exact: true }).count(), 0);
+  assert.equal(await caption.inputValue(), '');
   const jpeg = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 12;
     return canvas.toDataURL('image/jpeg').split(',')[1];
   });
-  await page.locator('input[type=file]').setInputFiles({ name: 'poster.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg, 'base64') });
-  await page.getByText('A test poster', { exact: true }).waitFor();
-  await page.getByLabel('Send to Approval Center before publishing').check();
+  await page.locator('input[type=file][accept="image/jpeg,image/png,image/webp"]').setInputFiles({ name: 'poster.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg, 'base64') });
+  await page.waitForFunction(() => document.querySelector('textarea[placeholder="Write your post caption..."]')?.value === 'A generated fixture caption.');
+  await page.getByRole('button', { name: '3. Preview & Publish' }).click();
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/posts/create') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Publish Now', exact: true }).click();
+  await page.getByRole('button', { name: 'Send for approval', exact: true }).click();
   const creation = await saved;
   assert.equal(creation.status(), 201, await creation.text());
   await page.waitForURL('**/dashboard/approvals', { waitUntil: 'domcontentloaded' });
@@ -419,8 +436,8 @@ test('desktop organizes media and reschedules a queued post by dragging it', { t
   await page.locator('input[type=email]').fill('fixture@test.invalid');
   await page.locator('input[type=password]').fill('fixture-password');
   await page.locator('button[type=submit]').click();
-  await page.waitForURL('**/dashboard');
-  await page.getByRole('heading', { name: 'Publishing overview' }).waitFor();
+  await page.waitForURL('**/dashboard', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Media library' }).click();
   await page.getByText('No media matches this view.').waitFor();
   const jpeg = await page.evaluate(() => {
@@ -440,12 +457,15 @@ test('desktop organizes media and reschedules a queued post by dragging it', { t
   await page.getByRole('textbox', { name: 'File name' }).fill('campaign');
   await page.getByRole('textbox', { name: 'Collection filter' }).fill('Launch');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.route('https://fixture.supabase.co/storage/v1/object/sign/media-assets/**', (route) =>
+    route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(jpeg, 'base64') }),
+  );
   await page.getByRole('link', { name: 'Use in post' }).click();
-  await page.getByText('Saved media', { exact: true }).waitFor();
+  await page.getByAltText('Attached asset', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Fixture Page' }).waitFor();
-  await page.locator('input[type=file]').setInputFiles({ name: 'campaign.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg, 'base64') });
-  await page.getByText('A test poster', { exact: true }).waitFor();
+  await page.locator('input[type=file][accept="image/jpeg,image/png,image/webp"]').setInputFiles({ name: 'campaign.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg, 'base64') });
+  await page.waitForFunction(() => document.querySelector('textarea[placeholder="Write your post caption..."]')?.value === 'A generated fixture caption.');
   const created = page.waitForResponse((response) => response.url().endsWith('/api/posts/create') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Add to queue', exact: true }).click();
   const response = await created;
@@ -469,9 +489,9 @@ test('desktop organizes media and reschedules a queued post by dragging it', { t
   await chip.dragTo(target);
   assert.equal((await moved).status(), 200);
   await target.getByRole('button', { name: post.title, exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Week', exact: true }).click();
+  await page.getByRole('button', { name: 'week', exact: true }).click();
   await page.getByRole('button', { name: 'Next week' }).waitFor();
-  await page.getByRole('button', { name: 'Day', exact: true }).click();
+  await page.getByRole('button', { name: 'day', exact: true }).click();
   await page.getByRole('button', { name: 'Next day' }).waitFor();
   assert.deepEqual(errors, []);
 });
