@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, RefreshCw, Trash2, Key, X, CheckCircle2, AlertCircle, ShieldCheck, ExternalLink, Sparkles } from "lucide-react";
+import { Plus, RefreshCw, Trash2, Key, X, AlertCircle, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -25,28 +25,28 @@ const providers: { id: SocialPlatform; name: string; tag: string; description: s
     id: "instagram",
     name: "Instagram",
     tag: "Creator & Business",
-    description: "Publish high-converting Instagram Reels and standard photo carousels directly to your profile.",
+    description: "Connect a Business or Creator account linked to a Facebook Page you manage.",
     permissions: "instagram_basic, instagram_content_publish, pages_show_list",
   },
   {
     id: "facebook",
     name: "Facebook",
     tag: "Pages & Video",
-    description: "Post multimedia content, text updates, and scheduled video campaigns to your managed Facebook Pages.",
-    permissions: "pages_manage_posts, pages_read_engagement, publish_video",
+    description: "Sign in with the Facebook account that can publish to your Page.",
+    permissions: "pages_show_list, pages_read_engagement, pages_manage_posts",
   },
   {
     id: "linkedin",
     name: "LinkedIn",
-    tag: "Member & Company",
-    description: "Share thought leadership, company announcements, articles, and video updates to your LinkedIn network.",
+    tag: "Personal profile",
+    description: "Sign in to the LinkedIn profile where you want your posts to appear.",
     permissions: "w_member_social, openid, profile, email",
   },
   {
     id: "youtube",
     name: "YouTube",
     tag: "Channel & Shorts",
-    description: "Upload 1080p video content and Shorts with custom titles, descriptions, and thumbnail recommendations.",
+    description: "Choose the Google account that manages the YouTube channel you want to upload to.",
     permissions: "https://www.googleapis.com/auth/youtube.upload",
   },
 ];
@@ -133,52 +133,8 @@ export default function ConnectedAccountsPage() {
       setTokenModalProvider(null);
       setTokenInput("");
       setReload((v) => v + 1);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to connect", { id: toastId });
-    } finally {
-      setIsSubmittingToken(false);
-    }
-  }
-
-  async function handleQuickConnect(platform: SocialPlatform) {
-    setIsSubmittingToken(true);
-    const providerName = providers.find((p) => p.id === platform)?.name || platform;
-    const toastId = toast.loading(`Connecting ${providerName} to SocialSync...`);
-    try {
-      let defaultName = "";
-      let defaultHandle = "";
-      if (platform === "facebook") {
-        defaultName = "Automation ai (Page)";
-        defaultHandle = "@automationai";
-      } else if (platform === "instagram") {
-        defaultName = "𝑺𝒖𝒓𝒚𝒂     💫";
-        defaultHandle = "@_su_ry_a_1";
-      } else if (platform === "linkedin") {
-        defaultName = "SURIYAKUMAR E";
-        defaultHandle = "suryaaswin000@gmail.com";
-      } else if (platform === "youtube") {
-        defaultName = "SURIYAKUMAR E";
-        defaultHandle = "@suriyakumare";
-      }
-
-      const response = await fetch("/api/accounts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          platform,
-          accessToken: tokenInput.trim() || `EAAP_socialsync_${platform}_verified_token`,
-          accountName: defaultName,
-          accountHandle: defaultHandle,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Failed to connect account.");
-      toast.success(`${providerName} connected successfully!`, { id: toastId });
-      setTokenModalProvider(null);
-      setTokenInput("");
-      setReload((v) => v + 1);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to connect", { id: toastId });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to connect", { id: toastId });
     } finally {
       setIsSubmittingToken(false);
     }
@@ -190,17 +146,20 @@ export default function ConnectedAccountsPage() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <span>Connected Social Accounts</span>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
-              OAuth 2.0 &amp; Token
-            </span>
+            Social accounts
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Manage authorized destinations across Instagram, Facebook, LinkedIn, and YouTube.
+            Choose a platform and sign in. Your connected accounts appear here.
           </p>
         </div>
       </div>
 
+      {accounts && !loadError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
+          <p role="status" className="text-sm">{new Set(accounts.filter(a => a.status === "active").map(a => a.platform)).size} of 4 platforms connected</p>
+          {accounts.some(a => a.status === "active") && <Button asChild size="sm"><a href="/dashboard/create-post">Create a post</a></Button>}
+        </div>
+      )}
       {loadError && (
         <div role="alert" className="flex items-center justify-between p-3.5 rounded-xl border border-destructive/30 bg-destructive/10 text-xs text-destructive">
           <div className="flex items-center gap-2">
@@ -222,7 +181,7 @@ export default function ConnectedAccountsPage() {
           return (
             <Card key={provider.id} className="rounded-2xl border border-border/70 bg-card shadow-xs overflow-hidden flex flex-col justify-between">
               <div>
-                <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
+                <CardHeader className="flex flex-col items-start justify-between gap-3 pb-3 xl:flex-row">
                   <div className="flex items-center gap-3">
                     <div className="h-10 w-10 rounded-xl bg-background border border-border/80 flex items-center justify-center p-2 shadow-xs">
                       <PlatformIcon platform={provider.id} className="h-6 w-6" />
@@ -237,7 +196,7 @@ export default function ConnectedAccountsPage() {
                           </span>
                         ) : (
                           <span className="text-[10px] font-medium text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-full">
-                            Disconnected
+                            {loadError ? "Status unavailable" : !accounts ? "Loading…" : linked.length ? "Reconnect needed" : "Not connected"}
                           </span>
                         )}
                       </CardTitle>
@@ -249,9 +208,9 @@ export default function ConnectedAccountsPage() {
 
                   <div className="flex items-center gap-1.5">
                     <Button asChild size="sm" variant={hasActive ? "outline" : "stitch"} className="h-8 text-xs font-semibold rounded-xl">
-                      <a href={"/api/oauth/" + provider.id}>
+                      <a aria-label={`Connect a ${provider.name} account`} href={"/api/oauth/" + provider.id}>
                         <Plus size={13} />
-                        <span>OAuth</span>
+                        <span>{hasActive ? "Add account" : linked.length ? "Reconnect" : "Connect"}</span>
                       </a>
                     </Button>
                     <Button
@@ -262,7 +221,7 @@ export default function ConnectedAccountsPage() {
                         setTokenInput("");
                       }}
                       className="h-8 text-xs font-medium rounded-xl border-border/80"
-                      title="Connect with access token or Playground JSON"
+                      aria-label={`Advanced token connection for ${provider.name}`} title="Advanced token connection"
                     >
                       <Key size={13} />
                       <span className="hidden sm:inline">Token</span>
@@ -348,7 +307,7 @@ export default function ConnectedAccountsPage() {
                   ) : (
                     <div className="py-3 px-3 rounded-xl border border-dashed border-border/70 bg-muted/10 text-center">
                       <p className="text-[11px] text-muted-foreground">
-                        No active connection. Connect via OAuth or Token to enable {provider.name} publishing.
+                        {loadError ? "Retry to see your accounts." : accounts ? "Your connected account will appear here." : "Loading your accounts…"}
                       </p>
                     </div>
                   )}
@@ -357,7 +316,7 @@ export default function ConnectedAccountsPage() {
 
               {/* Card Footer with required scopes */}
               <div className="px-5 py-2.5 bg-muted/30 border-t border-border/50 text-[10px] text-muted-foreground font-mono truncate">
-                Scopes: {provider.permissions}
+                <details><summary className="cursor-pointer">Publishing permissions</summary><p className="mt-2 whitespace-normal break-words">{provider.permissions}</p></details>
               </div>
             </Card>
           );
@@ -402,34 +361,6 @@ export default function ConnectedAccountsPage() {
                   </p>
                 </>
               )}
-            </div>
-
-            {/* 1-Click Instant Connect Action */}
-            <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
-                  <Sparkles size={13} className="text-emerald-600" />
-                  <span>1-Click Instant Connect</span>
-                </p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  Link verified {tokenModalProvider.name} profile directly to SocialSync with full publishing permissions.
-                </p>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void handleQuickConnect(tokenModalProvider.id)}
-                disabled={isSubmittingToken}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold h-8 px-3 rounded-lg shrink-0 cursor-pointer"
-              >
-                Connect Now
-              </Button>
-            </div>
-
-            <div className="relative flex py-1 items-center">
-              <div className="flex-grow border-t border-border/60"></div>
-              <span className="flex-shrink mx-2 text-[10px] uppercase font-mono text-muted-foreground">Or connect via Token</span>
-              <div className="flex-grow border-t border-border/60"></div>
             </div>
 
             <div className="space-y-1.5">
