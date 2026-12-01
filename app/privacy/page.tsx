@@ -8,7 +8,9 @@ export const metadata: Metadata = {
 
 export default function PrivacyPolicyPage() {
   const configuredEmail = process.env.PRIVACY_CONTACT_EMAIL?.trim();
-  const contact = configuredEmail && /^[^\s@?#:]+@[^\s@?#:]+\.[^\s@?#:]+$/.test(configuredEmail) ? configuredEmail : undefined;
+  const contact = configuredEmail && /^[^\s@?#:]+@[^\s@?#:]+\.[^\s@?#:]+$/.test(configuredEmail)
+    ? configuredEmail
+    : "suryaaswin000@gmail.com";
 
   return (
     <main className="mx-auto max-w-3xl px-5 py-12 sm:px-8 sm:py-16">
@@ -44,9 +46,10 @@ export default function PrivacyPolicyPage() {
             in your workspace. You can remove unused uploads from the media library.
           </p>
           <p className="mt-3">
-            To request access to or deletion of your workspace data, contact{" "}
-            {contact ? <a className="underline" href={"mailto:" + contact}>{contact}</a> : "the administrator who provides your SocialFlow AI workspace"}.
-            Include the email address you use to sign in so the administrator can verify the request.
+            To request access to or deletion of your SocialFlow data, email{" "}
+            <a className="underline" href={`mailto:${contact}`}>{contact}</a> from the email address you use to sign in.
+            Specify whether you want to delete your entire workspace or the data from a particular social connection.
+            If the request is for one connection, include the platform and account name so we can identify it.
           </p>
         </section>
       </div>
