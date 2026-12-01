@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { SocialPlatform, SupportedLanguage, SupportedTone } from '@/types';
 
 export const GeminiPlatformContentSchema = z.object({
-  caption: z.string().trim().default('').transform((c) => c.slice(0, 10000)),
+  caption: z.string().trim().min(1).transform((c) => c.slice(0, 10000)),
   title: z.string().trim().optional().default('').transform((t) => (t || '').slice(0, 100)),
   hashtags: z.array(z.string().trim()).default([])
     .transform((tags) => Array.from(new Map(tags
@@ -21,7 +21,7 @@ export const GeminiPlatformContentSchema = z.object({
 }).transform((value) => ({ ...value, character_count: value.caption.length }));
 
 export const GeminiAnalysisResultSchema = z.object({
-  summary: z.string().min(1),
+  summary: z.string().trim().min(1),
   media_review: z.object({ readable: z.boolean(), observations: z.array(z.string().trim().min(3)).max(10) }).optional(),
   detected_objects: z.array(z.string()).default([]),
   extracted_text: z.union([z.string(), z.array(z.string())])
