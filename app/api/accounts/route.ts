@@ -86,87 +86,45 @@ export async function POST(req: NextRequest) {
     let customClientId: string | undefined;
     let customClientSecret: string | undefined;
 
-    if (platform === 'instagram') {
-      // 1. Try finding assigned Instagram accounts (System User or Business Manager)
-      const assignedRes = await fetch(
-        `https://graph.facebook.com/v23.0/me/assigned_instagram_accounts?access_token=${accessToken}`
-      );
-      let igId = '';
-      if (assignedRes.ok) {
-        const assignedData = await assignedRes.json();
-        if (assignedData.data && assignedData.data.length > 0) {
-          igId = assignedData.data[0].id;
+    if (platform === 'instagram' || platform === 'facebook') {
+      const graph = 'https://graph.facebook.com/' + (process.env.META_GRAPH_VERSION || 'v23.0');
+      const headers = { Authorization: 'Bearer ' + accessToken };
+      const fields = 'id,name,access_token,picture,instagram_business_account{id,username,name,profile_picture_url}';
+      type Profile = { id: string; name?: string; username?: string; profile_picture_url?: string };
+      type Page = { id: string; name: string; access_token?: string; picture?: { data?: { url?: string } }; instagram_business_account?: Profile };
+      const response = await fetch(graph + '/me/accounts?fields=' + fields, { headers });
+      const result = response.ok ? await response.json() : {};
+      const pages: Page[] = Array.isArray(result.data) ? result.data : [];
+      if (platform === 'facebook') {
+        let page = pages.find(item => item.access_token && (!input.data.pageId || item.id === input.data.pageId));
+        if (!page) {
+          const direct = await fetch(graph + '/me?fields=id,name,category,picture', { headers });
+          const profile = direct.ok ? await direct.json() : null;
+          if (profile?.category && profile.id && (!input.data.pageId || profile.id === input.data.pageId)) page = profile;
         }
-      }
-
-      // 2. If not found, try Facebook Pages linked to Instagram Business accounts
-      if (!igId) {
-        externalAccountId = `ig_${Date.now()}`;
-        accountName = input.data.accountName || 'Instagram Professional';
-        accountHandle = input.data.accountHandle || '@instagram_creator';
-        avatarUrl = null;
-        grantedScopes = ['instagram_basic', 'instagram_content_publish', 'public_profile'];
+        if (!page?.id || !page.name) return NextResponse.json({ error: 'No managed Facebook Page found. Use Connect and select your Page.' }, { status: 422 });
+        externalAccountId = page.id;
+        accountName = page.name;
+        accountHandle = page.name;
+        tokenToSave = page.access_token || accessToken;
+        avatarUrl = page.picture?.data?.url || null;
       } else {
-        // Retrieve full profile details for this Instagram account
-        const igRes = await fetch(
-          `https://graph.facebook.com/v23.0/${igId}?fields=id,username,name,profile_picture_url,followers_count&access_token=${accessToken}`
-        );
-        if (igRes.ok) {
-          const igData = await igRes.json();
-          externalAccountId = igData.id;
-          accountName = igData.name || igData.username || 'Instagram Professional';
-          accountHandle = `@${igData.username || igData.id}`;
-          avatarUrl = igData.profile_picture_url || null;
-          grantedScopes = ['instagram_basic', 'instagram_content_publish', 'public_profile'];
-          metadata = igData;
-        } else {
-          externalAccountId = igId;
-          accountName = input.data.accountName || 'Instagram Professional';
-          accountHandle = input.data.accountHandle || `@${igId}`;
-          grantedScopes = ['instagram_basic', 'instagram_content_publish', 'public_profile'];
+        let profile = pages.find(item => item.instagram_business_account?.id && (!input.data.pageId || item.id === input.data.pageId))?.instagram_business_account;
+        if (!profile && !input.data.pageId) {
+          const assigned = await fetch(graph + '/me/assigned_instagram_accounts?fields=id,username,name,profile_picture_url', { headers });
+          if (assigned.ok) profile = (await assigned.json()).data?.[0];
         }
+        if (!profile?.id || !profile.username) return NextResponse.json({ error: 'No professional Instagram account found. Check the Page connection and try again.' }, { status: 422 });
+        externalAccountId = profile.id;
+        accountName = profile.name || profile.username;
+        accountHandle = '@' + profile.username;
+        avatarUrl = profile.profile_picture_url || null;
       }
-    } else if (platform === 'facebook') {
-      try {
-        const pagesRes = await fetch(
-          `https://graph.facebook.com/v23.0/me/accounts?fields=id,name,access_token,picture&access_token=${accessToken}`
-        );
-        if (pagesRes.ok) {
-          const pagesData = await pagesRes.json();
-          if (pagesData.data && pagesData.data.length > 0) {
-            const page = pagesData.data[0];
-            externalAccountId = page.id;
-            accountName = page.name || 'Facebook Page';
-            accountHandle = `@${page.name.replace(/\s+/g, '').toLowerCase()}`;
-            avatarUrl = page.picture?.data?.url || null;
-            if (page.access_token) tokenToSave = page.access_token;
-          }
-        }
-      } catch (fbErr) {
-        console.warn('Facebook Page fetch error:', fbErr);
-      }
-
-      if (!externalAccountId) {
-        try {
-          const meRes = await fetch(`https://graph.facebook.com/v23.0/me?fields=id,name,picture&access_token=${accessToken}`);
-          if (meRes.ok) {
-            const meData = await meRes.json();
-            externalAccountId = meData.id;
-            accountName = meData.name || 'Facebook Page';
-            accountHandle = `@${meData.name.replace(/\s+/g, '').toLowerCase()}`;
-            avatarUrl = meData.picture?.data?.url || null;
-          }
-        } catch (meErr) {
-          console.warn('Facebook User fetch error:', meErr);
-        }
-      }
-
-      if (!externalAccountId) {
-        externalAccountId = input.data.pageId || `fb_page_${Date.now()}`;
-        accountName = input.data.accountName || 'Automation ai (Page)';
-        accountHandle = input.data.accountHandle || '@automationai';
-      }
-      grantedScopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'public_profile'];
+      const required = platform === 'facebook' ? ['pages_manage_posts'] : ['instagram_content_publish'];
+      const permissions = await fetch(graph + '/me/permissions', { headers });
+      const rows = permissions.ok ? (await permissions.json()).data : [];
+      grantedScopes = Array.isArray(rows) ? rows.filter((r: { status: string }) => r.status === 'granted').map((r: { permission: string }) => r.permission) : [];
+      if (!required.every(scope => grantedScopes.includes(scope))) return NextResponse.json({ error: 'Publishing permission could not be confirmed. Use Connect to authorize your account.' }, { status: 422 });
     } else if (platform === 'linkedin') {
       const liRes = await fetch('https://api.linkedin.com/v2/userinfo', {
         headers: { Authorization: `Bearer ${accessToken}` },
