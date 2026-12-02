@@ -153,7 +153,7 @@ export default function CreatePostPage() {
   const [topicPrompt, setTopicPrompt] = React.useState("");
   const [language, setLanguage] = React.useState<"English" | "Tamil" | "Tanglish">("English");
   const [tone, setTone] = React.useState<SupportedTone>("Professional");
-  const [captionLength, setCaptionLength] = React.useState<"short" | "standard" | "detailed">("standard");
+  const [captionLength, setCaptionLength] = React.useState<"short" | "standard" | "detailed">("detailed");
   const [hashtagLimit, setHashtagLimit] = React.useState(8);
   const [summary, setSummary] = React.useState("");
   const [review, setReview] = React.useState(false);

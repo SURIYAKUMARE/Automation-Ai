@@ -1,6 +1,6 @@
 const photoBudget = 3_800_000;
-const frameBudget = 400_000;
-const samplePoints = [0.15, 0.5, 0.85];
+const frameBudget = 500_000;
+const samplePoints = [0.1, 0.35, 0.65, 0.88];
 
 function makeImagePreview(source: CanvasImageSource, width: number, height: number, size: number, budget: number) {
   if (!width || !height) throw new Error('The selected file has no readable image');
@@ -34,7 +34,7 @@ function waitForVideo(video: HTMLVideoElement, event: 'loadeddata' | 'seeked', s
     }
     const onReady = () => finish();
     const onError = () => finish(new Error('The browser cannot read this video. Try an MP4 or WebM export.'));
-    const timeout = window.setTimeout(() => finish(new Error('The browser timed out while reading the video')), 4000);
+    const timeout = window.setTimeout(() => finish(new Error('The browser timed out while reading the video')), 6000);
     video.addEventListener(event, onReady);
     video.addEventListener('error', onError);
     try {
@@ -51,10 +51,15 @@ export async function prepareMediaPreview(file: Blob, isVideo = file.type.starts
   let video: HTMLVideoElement | undefined;
   try {
     if (!isVideo) {
-      const image = new Image();
-      image.src = url;
-      await image.decode().catch(() => { throw new Error('The browser cannot read this photo. Try a JPEG, PNG or WebP export.'); });
-      return { mediaBase64: makeImagePreview(image, image.naturalWidth, image.naturalHeight, 2400, photoBudget), mimeType: 'image/jpeg', isMediaVideo: false };
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        return { mediaBase64: makeImagePreview(image, image.naturalWidth, image.naturalHeight, 2400, photoBudget), mimeType: 'image/jpeg', isMediaVideo: false };
+      } catch (err) {
+        console.warn('Could not decode photo preview in browser, falling back to context:', err);
+        return { mimeType: 'image/jpeg', isMediaVideo: false };
+      }
     }
 
     try {
@@ -65,23 +70,36 @@ export async function prepareMediaPreview(file: Blob, isVideo = file.type.starts
       clip.playsInline = true;
       await waitForVideo(clip, 'loadeddata', () => { clip.src = url; });
       // Some recorded WebM files omit duration in the container header.
-      if (!Number.isFinite(clip.duration)) await waitForVideo(clip, 'seeked', () => { clip.currentTime = 1e10; });
-      const duration = Number.isFinite(clip.duration) ? clip.duration : clip.currentTime;
-      if (duration > 0) {
-        const frames: string[] = [];
-        for (const point of samplePoints) {
-          const time = duration * point;
-          if (Math.abs(clip.currentTime - time) > 0.001) {
-            await waitForVideo(clip, 'seeked', () => { clip.currentTime = time; });
-          }
-          frames.push(makeImagePreview(clip, clip.videoWidth, clip.videoHeight, 640, frameBudget));
-        }
-        if (frames.length > 0) return { mediaFrames: frames, isMediaVideo: true };
+      if (!Number.isFinite(clip.duration)) {
+        await waitForVideo(clip, 'seeked', () => { clip.currentTime = 1e10; }).catch(() => {});
       }
-    } catch {
-      throw new Error('The browser cannot read this video. Try an MP4 or WebM export.');
+      const duration = Number.isFinite(clip.duration) ? clip.duration : clip.currentTime;
+      const frames: string[] = [];
+      if (duration > 0) {
+        for (const point of samplePoints) {
+          try {
+            const time = duration * point;
+            if (Math.abs(clip.currentTime - time) > 0.001) {
+              await waitForVideo(clip, 'seeked', () => { clip.currentTime = time; });
+            }
+            frames.push(makeImagePreview(clip, clip.videoWidth, clip.videoHeight, 720, frameBudget));
+          } catch {
+            // Keep any frames already captured
+          }
+        }
+      }
+      if (frames.length === 0 && clip.videoWidth > 0 && clip.videoHeight > 0) {
+        try {
+          frames.push(makeImagePreview(clip, clip.videoWidth, clip.videoHeight, 720, frameBudget));
+        } catch {
+          // ignore
+        }
+      }
+      if (frames.length > 0) return { mediaFrames: frames, isMediaVideo: true };
+    } catch (err) {
+      console.warn('Could not extract browser frames from video, continuing with prompt context:', err);
     }
-    throw new Error('The video has no readable duration. Try exporting it again.');
+    return { isMediaVideo: true };
   } finally {
     if (video) {
       video.removeAttribute('src');
