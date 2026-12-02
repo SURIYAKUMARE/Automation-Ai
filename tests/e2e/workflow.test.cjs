@@ -342,6 +342,10 @@ test('Caption Studio automatically generates new copy when the photo changes', {
   await page.locator('input[type=file][accept="image/jpeg,image/png,image/webp"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: blue });
   const composed = await composition;
   assert.equal(composed.status(), 200, await composed.text());
+  const { mediaBase64 } = composed.request().postDataJSON();
+  const preview = await sharp(Buffer.from(mediaBase64.split(',')[1], 'base64')).metadata();
+  assert.equal(preview.width, 80, 'captioning should use the original photo without publishing padding');
+  assert.equal(preview.height, 60);
   const { variants } = await composed.json();
   assert.ok(Object.values(variants).every((variant) => variant.caption.startsWith('A blue poster')));
 });
@@ -420,6 +424,9 @@ test('mobile browser reviews, approves and tracks an uploaded post', { timeout: 
   await page.getByRole('cell').getByText(/^published$/i).filter({ visible: true }).first().waitFor();
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   assert.equal(fits, true, 'mobile history must not overflow the viewport');
+  await page.goto(origin + '/dashboard/caption-studio', { waitUntil: 'domcontentloaded' });
+  await page.locator('#studio-file-upload').setInputFiles({ name: 'moving-square.webm', mimeType: 'video/webm', buffer: Buffer.from(video) });
+  await page.getByText('Watch the square move.', { exact: true }).waitFor();
   assert.deepEqual(failures, []);
 });
 

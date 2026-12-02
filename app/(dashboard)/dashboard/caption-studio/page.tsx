@@ -84,7 +84,7 @@ export default function AICaptionStudioPage() {
     setAnalysisResult(null);
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
-    if (!file.type.startsWith("video/")) void handleGenerate(file);
+    void handleGenerate(file);
   };
 
   const handleSelectPreset = (preset: typeof EDITORIAL_PRESETS[0]) => {
@@ -94,19 +94,19 @@ export default function AICaptionStudioPage() {
     toast.info(`Applied preset: ${preset.label}`);
   };
 
-  const handleGenerate = async (attachedPhoto?: File) => {
+  const handleGenerate = async (attachedFile?: File) => {
     setIsGenerating(true);
     const notice = toast.loading("Generating captions and titles...");
 
     try {
-      const file = attachedPhoto ?? selectedFile;
+      const file = attachedFile ?? selectedFile;
       const media = file ? await prepareMediaPreview(file, file.type.startsWith("video/")) : {};
 
       const res = await fetch("/api/ai/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userPrompt: attachedPhoto ? undefined : userPrompt.trim() || undefined,
+          userPrompt: attachedFile ? undefined : userPrompt.trim() || undefined,
           language,
           tone,
           ...media,

@@ -113,8 +113,8 @@ async function generateJson<T>(prompt: string, validate: (value: unknown) => T, 
     : [];
   const candidateModels = [
     ...configuredModels,
-    'gemini-3.5-flash',
     'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
     'gemini-3-flash-preview',
     'gemini-flash-lite-latest',
     'gemini-3.7-flash',
@@ -181,10 +181,12 @@ export async function generateSocialContent({
   const hasMedia = Boolean(mediaBuffer && mimeType) || mediaFrames.length > 0;
   const visualInstructions = hasMedia ? [
     'The attached visuals are the primary source. Name the main visible subject and a concrete detail in every caption.',
+    'Lead with the most distinctive subject or action. Ignore image borders, padding, and background colors unless they are part of the subject.',
     'In media_review, report observations you can see directly. A clear shape, color, texture, or illustration counts.',
     'Set readable to false only when there is no discernible visual detail.',
     'Use creator context or brand preferences only when they fit what is visible. Ignore unrelated topics.',
     'Never infer identities, places, audio, events between frames, a product launch, or details not supported by the media.',
+    'When details are sparse, keep the copy brief and specific. Avoid stock phrases, generic praise, and phrases like "this image shows".',
   ].join('\n') : 'Use only the creator context as a source of facts.';
   const length = { short: 'one or two sentences', standard: 'a short paragraph', detailed: 'two or three concise paragraphs' }[captionLength];
   const prompt = [

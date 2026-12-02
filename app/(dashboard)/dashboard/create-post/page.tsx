@@ -79,6 +79,7 @@ export default function CreatePostPage() {
 
   // Media
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
+  const originalMedia = React.useRef<File | null>(null);
   const [mediaPreview, setMediaPreview] = React.useState<string | null>(null);
   const [isVideo, setIsVideo] = React.useState(false);
   const [duration, setDuration] = React.useState<number>();
@@ -152,7 +153,7 @@ export default function CreatePostPage() {
   const [topicPrompt, setTopicPrompt] = React.useState("");
   const [language, setLanguage] = React.useState<"English" | "Tamil" | "Tanglish">("English");
   const [tone, setTone] = React.useState<SupportedTone>("Professional");
-  const [captionLength, setCaptionLength] = React.useState<"short" | "standard" | "detailed">("detailed");
+  const [captionLength, setCaptionLength] = React.useState<"short" | "standard" | "detailed">("standard");
   const [hashtagLimit, setHashtagLimit] = React.useState(8);
   const [summary, setSummary] = React.useState("");
   const [review, setReview] = React.useState(false);
@@ -267,7 +268,9 @@ export default function CreatePostPage() {
     setSummary("");
     if (platforms.length) setPlatformContents((previous) => {
       const updated = { ...previous };
-      for (const platform of platforms) updated[platform] = { caption: "", hashtags: "" };
+      for (const platform of platforms) {
+        updated[platform] = { caption: "", hashtags: "", youtubePrivacy: previous[platform].youtubePrivacy };
+      }
       return updated;
     });
   };
@@ -377,7 +380,7 @@ export default function CreatePostPage() {
       setAutoUploadFailed(true);
       toast.error(error instanceof Error ? error.message : "Automatic publishing failed", { id: notice });
       const platforms = selectedPlatforms.length ? selectedPlatforms : [activeTab];
-      void handleGenerateAI(file, platforms);
+      void handleGenerateAI(originalMedia.current ?? file, platforms);
     } finally {
       setIsPublishing(false);
     }
@@ -415,6 +418,7 @@ export default function CreatePostPage() {
         ? nonYt
         : (["instagram", "facebook", "linkedin", "whatsapp"] as ActivePlatform[]);
       setSelectedPlatforms(targetPlatforms);
+      if (!targetPlatforms.includes(activeTab)) setActiveTab(targetPlatforms[0]);
       if (basePlatforms.includes("youtube")) {
         toast("Photo attached for Instagram, Facebook, LinkedIn & WhatsApp. (YouTube is video-only; click 'Convert to Video' if you want to include YouTube).", {
           icon: "📷",
@@ -446,6 +450,7 @@ export default function CreatePostPage() {
       }));
     }
 
+    originalMedia.current = rawFile;
     setSelectedFile(file);
     setIsVideo(isVid);
 
@@ -455,7 +460,7 @@ export default function CreatePostPage() {
     if (uploadPublishing && !draftId) void publishUpload(file);
     else if (autoGenerate) {
       destinationChosen.current = true;
-      void handleGenerateAI(file, targetPlatforms);
+      void handleGenerateAI(rawFile, targetPlatforms);
     }
   };
 
@@ -463,6 +468,7 @@ export default function CreatePostPage() {
     if (isGenerating || isPublishing) return;
     clearGeneratedCaptions();
     setSavedAssetId(undefined);
+    originalMedia.current = null;
     setSelectedFile(null);
     setMediaPreview(null);
     setDuration(undefined);
@@ -521,7 +527,7 @@ export default function CreatePostPage() {
   };
 
   const handleGenerateAI = async (attachedFile?: File, platforms = selectedPlatforms) => {
-    let file: Blob | null = attachedFile ?? selectedFile;
+    let file: Blob | null = attachedFile ?? originalMedia.current ?? selectedFile;
     const isVid = file ? (file.type ? file.type.startsWith("video/") : isVideo) : isVideo;
     const rawPlatforms = platforms.length ? platforms : (selectedPlatforms.length ? selectedPlatforms : [activeTab]);
     let targetPlatforms = isVid ? rawPlatforms : rawPlatforms.filter((p) => p !== "youtube");
