@@ -347,7 +347,7 @@ export default function LandingPage() {
               <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400">01</span>
               <h3 className="text-sm font-semibold text-foreground">Attach Media</h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Upload image carousels or HD MP4 video. Our direct storage pipeline handles up to 100MB seamlessly.
+                Upload image carousels or HD MP4 video. Our direct storage pipeline handles up to 150MB seamlessly.
               </p>
             </div>
             <div className="p-5 rounded-xl border border-border bg-card space-y-2">

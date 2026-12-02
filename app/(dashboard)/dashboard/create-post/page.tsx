@@ -389,8 +389,8 @@ export default function CreatePostPage() {
   const chooseFile = async (rawFile?: File) => {
     if (!rawFile || isGenerating || isPublishing) return;
 
-    if (rawFile.size > (rawFile.type.startsWith("video/") ? 100 : 15) * 1024 * 1024) {
-      toast.error("File exceeds upload limit (15MB for images, 100MB for videos)");
+    if (rawFile.size > (rawFile.type.startsWith("video/") ? 150 : 15) * 1024 * 1024) {
+      toast.error("File exceeds upload limit (15MB for images, 150MB for videos)");
       return;
     }
 
@@ -530,18 +530,16 @@ export default function CreatePostPage() {
     let file: Blob | null = attachedFile ?? originalMedia.current ?? selectedFile;
     const isVid = file ? (file.type ? file.type.startsWith("video/") : isVideo) : isVideo;
     const rawPlatforms = platforms.length ? platforms : (selectedPlatforms.length ? selectedPlatforms : [activeTab]);
-    let targetPlatforms = isVid ? rawPlatforms : rawPlatforms.filter((p) => p !== "youtube");
-    if (!targetPlatforms.length) {
-      targetPlatforms = isVid
-        ? (["instagram", "facebook", "linkedin", "youtube", "whatsapp"] as ActivePlatform[])
-        : (["instagram", "facebook", "linkedin", "whatsapp"] as ActivePlatform[]);
-    }
+    const allApplicable: ActivePlatform[] = isVid
+      ? ["instagram", "facebook", "linkedin", "youtube", "whatsapp"]
+      : ["instagram", "facebook", "linkedin", "whatsapp"];
+    const selectedSet = new Set(isVid ? rawPlatforms : rawPlatforms.filter((p) => p !== "youtube"));
+    const targetPlatforms = Array.from(new Set([...selectedSet, ...allApplicable]));
 
-    const effectivePrompt = attachedFile ? undefined : topicPrompt.trim() || undefined;
-    if (!file && !savedAssetId && !effectivePrompt) {
-      toast.error('Attach media or add context to generate a caption.');
-      return;
-    }
+    const cleanName = (attachedFile || selectedFile)?.name?.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
+    const effectivePrompt =
+      topicPrompt.trim() ||
+      (file ? (cleanName ? `Media title: ${cleanName}` : undefined) : "Create an engaging social media post highlighting our latest updates and announcements");
 
     setIsGenerating(true);
     const notice = toast.loading(isVid ? "Generating video captions, titles & hashtags..." : "Generating photo captions & hashtags...");
@@ -564,6 +562,7 @@ export default function CreatePostPage() {
           ...media,
           isMediaVideo: isVid,
           prompt: effectivePrompt,
+          userPrompt: effectivePrompt,
           language,
           tone,
           captionLength,
@@ -572,19 +571,26 @@ export default function CreatePostPage() {
           alternatives: true,
         }),
       });
-      const result = await res.json();
+      const rawText = await res.text();
+      let result: any;
+      try {
+        result = JSON.parse(rawText);
+      } catch {
+        throw new Error(`AI service returned invalid response (HTTP ${res.status})`);
+      }
       if (!res.ok) throw new Error(result.error || "Could not generate captions");
-      setSummary(result.data.summary);
+      setSummary(result.data?.summary || "");
       generatedPlatforms.current = [...new Set([...generatedPlatforms.current, ...targetPlatforms])];
       setPlatformContents((previous) => {
         const updated = { ...previous };
         for (const p of targetPlatforms) {
-          const variant = result.variants[p];
+          const variant = result.variants?.[p];
           if (variant) {
             const tags = (variant.hashtags || []).map((t: string) => (t.startsWith("#") ? t : `#${t}`)).join(" ");
             updated[p] = {
               ...variant,
-              title: variant.title || previous[p].title || result.data.summary?.slice(0, 100),
+              caption: variant.caption || result.data?.summary || previous[p].caption,
+              title: variant.title || previous[p].title || result.data?.summary?.slice(0, 100),
               hashtags: tags,
               youtubePrivacy: previous[p].youtubePrivacy,
             };
@@ -592,7 +598,12 @@ export default function CreatePostPage() {
         }
         return updated;
       });
-      toast.success(isVid ? "Video captions & titles ready!" : "Photo captions ready!", { id: notice });
+      toast.success(
+        isVid
+          ? `Video captions & titles ready (${result.source || "AI"})!`
+          : `Photo captions ready (${result.source || "AI"})!`,
+        { id: notice }
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not generate captions", { id: notice });
     } finally {
@@ -1204,7 +1215,7 @@ export default function CreatePostPage() {
                 <div>
                   <p className="text-xs font-semibold text-foreground">Or drag &amp; drop any photo or video here</p>
                   <p className="text-[10px] text-muted-foreground mt-0.5">
-                    Images up to 15MB • Videos up to 100MB (MP4/WebM)
+                    Images up to 15MB • Videos up to 150MB (MP4/WebM)
                   </p>
                 </div>
                 <input

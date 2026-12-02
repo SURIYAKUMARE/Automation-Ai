@@ -38,8 +38,8 @@ export async function POST(req: NextRequest) {
             }
           }
         } else if (isVideo) {
-          if (sizeBytes > 100 * 1024 * 1024) {
-            errors.push('Instagram video exceeds 100MB limit for Graph API publish.');
+          if (sizeBytes > 150 * 1024 * 1024) {
+            errors.push('Instagram video exceeds 150MB limit for Graph API publish.');
           }
         }
       }

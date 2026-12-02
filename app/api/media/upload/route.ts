@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
   const user = await getSessionUser(req);
   if (!user) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
   if (Number(req.headers.get('content-length')) > mediaSizeLimit('video/mp4') + 65536) {
-    return NextResponse.json({ error: 'Upload exceeds 100 MB' }, { status: 413 });
+    return NextResponse.json({ error: 'Upload exceeds 150 MB' }, { status: 413 });
   }
   try {
     const file = (await req.formData()).get('file');

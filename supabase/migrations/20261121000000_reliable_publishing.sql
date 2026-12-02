@@ -4,7 +4,7 @@ revoke all on public.social_accounts, public.posts, public.post_variants, public
   public.analytics_snapshots from anon, authenticated;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('media-assets', 'media-assets', false, 104857600,
+values ('media-assets', 'media-assets', false, 157286400,
   array['image/jpeg','image/png','image/webp','video/mp4','video/quicktime','video/webm'])
 on conflict (id) do update set public = false, allowed_mime_types = excluded.allowed_mime_types;
 

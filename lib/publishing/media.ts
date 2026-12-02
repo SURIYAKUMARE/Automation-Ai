@@ -6,7 +6,7 @@ export const mediaExtensions: Record<string, string> = {
 };
 
 export function mediaSizeLimit(mime: string) {
-  return (mime.startsWith('image/') ? 15 : 100) * 1024 * 1024;
+  return (mime.startsWith('image/') ? 15 : 150) * 1024 * 1024;
 }
 
 export function matchesMediaSignature(bytes: Buffer, mime: string) {
