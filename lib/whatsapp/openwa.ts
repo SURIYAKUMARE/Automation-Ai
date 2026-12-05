@@ -29,6 +29,7 @@ export interface OpenWaConfig {
 
 export interface WhatsAppTransmissionLog {
   id: string;
+  userId?: string;
   recipient: string;
   messagePreview: string;
   status: "sent" | "delivered" | "read" | "failed";
@@ -146,19 +147,13 @@ export async function saveOpenWaConfig(input: {
   return config;
 }
 
-const transmissionHistory: WhatsAppTransmissionLog[] = [
-  {
-    id: "3EB0AB06DC54EF18E14151",
-    recipient: "+91 94456 48373",
-    messagePreview: "SocialSync + OpenWA connection verified! Gateway is 100% active and ready.",
-    status: "delivered",
-    provider: "openwa",
-    timestamp: new Date().toISOString(),
-  },
-];
+const transmissionHistory: WhatsAppTransmissionLog[] = [];
 
-export function getTransmissionLogs(): WhatsAppTransmissionLog[] {
-  return [...transmissionHistory].slice(0, 50);
+export function getTransmissionLogs(userId?: string): WhatsAppTransmissionLog[] {
+  const list = userId
+    ? transmissionHistory.filter((entry) => !entry.userId || entry.userId === userId)
+    : transmissionHistory;
+  return [...list].slice(0, 50);
 }
 
 export function logTransmission(entry: WhatsAppTransmissionLog) {
@@ -316,20 +311,32 @@ export async function requestOpenWaPairingCode(
   return data;
 }
 
+export interface OpenWaMediaAttachment {
+  url: string;
+  mediaType: "image" | "video";
+  mimeType?: string;
+  filename?: string;
+}
+
 /**
- * Sends a message via the active OpenWA session using the official OpenWA REST API.
+ * Sends a text message and optional images/videos via the active OpenWA session.
  */
 export async function sendOpenWaMessage({
   phoneNumber,
   message,
   sessionId,
+  mediaItems,
+  userId,
 }: {
   phoneNumber: string;
-  message: string;
+  message?: string;
   sessionId?: string;
+  mediaItems?: OpenWaMediaAttachment[];
+  userId?: string;
 }): Promise<{
   success: boolean;
   messageId?: string;
+  messageIds?: string[];
   recipient: string;
   delivered: boolean;
   notice?: string;
@@ -368,42 +375,107 @@ export async function sendOpenWaMessage({
   }
 
   const chatId = formatWhatsAppChatId(phoneNumber);
+  const textBody = (message || "").trim();
+  const attachments = (mediaItems || []).filter((item) => item.url && /^https?:\/\//i.test(item.url));
+  const messageIds: string[] = [];
 
-  const sendRes = await fetch(
-    `${apiUrl}/api/sessions/${session.id}/messages/send-text`,
-    {
-      method: "POST",
-      headers: buildOpenWaHeaders(apiKey, { "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        chatId,
-        text: message,
-      }),
-      signal: AbortSignal.timeout(15000),
+  if (attachments.length > 0) {
+    const captionForFirstMedia = textBody && textBody.length <= 1024 ? textBody : undefined;
+    if (textBody && !captionForFirstMedia) {
+      const textRes = await fetch(`${apiUrl}/api/sessions/${session.id}/messages/send-text`, {
+        method: "POST",
+        headers: buildOpenWaHeaders(apiKey, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ chatId, text: textBody }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!textRes.ok) {
+        const errBody = await textRes.json().catch(() => ({}));
+        throw new Error(`OpenWA API error: ${errBody.message || errBody.error || `HTTP ${textRes.status}`}`);
+      }
+      const textData = await textRes.json().catch(() => ({}));
+      if (textData.messageId) messageIds.push(textData.messageId);
     }
-  );
 
-  if (!sendRes.ok) {
-    const errBody = await sendRes.json().catch(() => ({}));
-    const errText = errBody.message || errBody.error || `HTTP ${sendRes.status}`;
-    logTransmission({
-      id: `err-${Date.now()}`,
-      recipient: phoneNumber,
-      messagePreview: message.slice(0, 100),
-      status: "failed",
-      provider: "openwa",
-      timestamp: new Date().toISOString(),
-      error: errText,
-    });
-    throw new Error(`OpenWA API error: ${errText}`);
+    for (let i = 0; i < attachments.length; i++) {
+      const item = attachments[i];
+      const endpoint = item.mediaType === "video" ? "send-video" : "send-image";
+      const sendRes = await fetch(`${apiUrl}/api/sessions/${session.id}/messages/${endpoint}`, {
+        method: "POST",
+        headers: buildOpenWaHeaders(apiKey, { "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          chatId,
+          url: item.url,
+          mimetype: item.mimeType || (item.mediaType === "video" ? "video/mp4" : "image/jpeg"),
+          filename: item.filename || (item.mediaType === "video" ? `video-${i + 1}.mp4` : `photo-${i + 1}.jpg`),
+          ...(i === 0 && captionForFirstMedia ? { caption: captionForFirstMedia } : {}),
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+
+      if (!sendRes.ok) {
+        const errBody = await sendRes.json().catch(() => ({}));
+        const errText = errBody.message || errBody.error || `HTTP ${sendRes.status}`;
+        logTransmission({
+          id: `err-${Date.now()}`,
+          userId,
+          recipient: phoneNumber,
+          messagePreview: (textBody || item.filename || "Media attachment").slice(0, 100),
+          status: "failed",
+          provider: "openwa",
+          timestamp: new Date().toISOString(),
+          error: errText,
+        });
+        throw new Error(`OpenWA media error: ${errText}`);
+      }
+
+      const result = await sendRes.json().catch(() => ({}));
+      messageIds.push(result.messageId || `owa-${Date.now()}-${i}`);
+    }
+  } else {
+    if (!textBody) {
+      throw new Error("A message body or media attachment is required.");
+    }
+    const sendRes = await fetch(
+      `${apiUrl}/api/sessions/${session.id}/messages/send-text`,
+      {
+        method: "POST",
+        headers: buildOpenWaHeaders(apiKey, { "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          chatId,
+          text: textBody,
+        }),
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+
+    if (!sendRes.ok) {
+      const errBody = await sendRes.json().catch(() => ({}));
+      const errText = errBody.message || errBody.error || `HTTP ${sendRes.status}`;
+      logTransmission({
+        id: `err-${Date.now()}`,
+        userId,
+        recipient: phoneNumber,
+        messagePreview: textBody.slice(0, 100),
+        status: "failed",
+        provider: "openwa",
+        timestamp: new Date().toISOString(),
+        error: errText,
+      });
+      throw new Error(`OpenWA API error: ${errText}`);
+    }
+
+    const result = await sendRes.json().catch(() => ({}));
+    messageIds.push(result.messageId || `owa-${Date.now()}`);
   }
 
-  const result = await sendRes.json();
-  const messageId = result.messageId || `owa-${Date.now()}`;
+  const primaryMessageId = messageIds[0] || `owa-${Date.now()}`;
+  const previewSuffix = attachments.length > 0 ? ` [${attachments.length} ${attachments.length === 1 ? "media" : "media files"}]` : "";
 
   logTransmission({
-    id: messageId,
+    id: primaryMessageId,
+    userId,
     recipient: phoneNumber,
-    messagePreview: message.slice(0, 100),
+    messagePreview: ((textBody || "Media post").slice(0, 80) + previewSuffix).slice(0, 100),
     status: "delivered",
     provider: "openwa",
     timestamp: new Date().toISOString(),
@@ -411,10 +483,11 @@ export async function sendOpenWaMessage({
 
   return {
     success: true,
-    messageId,
+    messageId: primaryMessageId,
+    messageIds,
     recipient: phoneNumber,
     delivered: true,
-    notice: `Message successfully dispatched via OpenWA session "${session.name}" (${session.phone || "Linked"})`,
+    notice: `Delivered${attachments.length ? ` (${attachments.length} media ${attachments.length === 1 ? "item" : "items"})` : ""} via OpenWA session "${session.name}" (${session.phone || "Linked"})`,
     session,
   };
 }

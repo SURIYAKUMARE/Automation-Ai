@@ -6,6 +6,7 @@ import { getAccountAccessToken } from '@/lib/publishing/engine';
 export async function GET(req: NextRequest) {
   const user = await getSessionUser(req);
   if (!user) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
+  const refresh = req.nextUrl.searchParams.get('refresh') === '1';
   try {
     const db = createAdminClient();
     const { data, error } = await db.from('social_accounts').select('*').eq('user_id', user.id)
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
         .order('observed_on');
       const observations = history ?? [];
       let latest = observations.at(-1);
-      if (latest?.observed_on !== date) {
+      if (refresh || latest?.observed_on !== date) {
         const fresh = await observe(account).catch(() => null);
         if (fresh !== null) {
           latest = { observed_on: date, audience_count: fresh };
@@ -46,13 +47,18 @@ export async function GET(req: NextRequest) {
       if (!token) return null;
       const isYouTube = account.platform === 'youtube';
       const version = process.env.META_GRAPH_VERSION || 'v23.0';
-      const url = isYouTube ? new URL('https://www.googleapis.com/youtube/v3/channels') :
-        new URL('https://graph.facebook.com/' + version + '/' + encodeURIComponent(account.external_account_id));
+      const metadata = (account as { metadata?: { apiHost?: string } | null }).metadata;
+      const isInstagramGraphHost = account.platform === 'instagram' && metadata?.apiHost === 'graph.instagram.com';
+      const url = isYouTube
+        ? new URL('https://www.googleapis.com/youtube/v3/channels')
+        : isInstagramGraphHost
+          ? new URL('https://graph.instagram.com/' + version + '/me')
+          : new URL('https://graph.facebook.com/' + version + '/' + encodeURIComponent(account.external_account_id));
       if (isYouTube) {
         url.searchParams.set('part', 'statistics');
         url.searchParams.set('id', account.external_account_id);
       } else {
-        url.searchParams.set('fields', 'followers_count');
+        url.searchParams.set('fields', account.platform === 'facebook' ? 'followers_count,fan_count' : 'followers_count');
       }
       const response = await fetch(url, {
         headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(8000),
@@ -60,7 +66,9 @@ export async function GET(req: NextRequest) {
       if (!response.ok) return null;
       const result = await response.json();
       const statistics = result.items?.[0]?.statistics;
-      const value = isYouTube ? (statistics?.hiddenSubscriberCount ? null : statistics?.subscriberCount) : result.followers_count;
+      const value = isYouTube
+        ? (statistics?.hiddenSubscriberCount ? null : statistics?.subscriberCount)
+        : (result.followers_count ?? result.fan_count);
       if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) return null;
       const total = Number(value);
       return Number.isSafeInteger(total) && total >= 0 ? total : null;

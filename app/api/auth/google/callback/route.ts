@@ -154,6 +154,14 @@ export async function GET(req: NextRequest) {
         throw new Error('Could not save user profile');
       }
     }
+    try {
+      await db.from('automation_rules').upsert({
+        user_id: userId,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id', ignoreDuplicates: true });
+    } catch {
+      // Non-fatal provisioning fallback
+    }
 
     const user: AuthUser = {
       id: userId,

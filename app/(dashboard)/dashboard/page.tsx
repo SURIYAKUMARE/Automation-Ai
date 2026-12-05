@@ -21,6 +21,8 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PlatformIcon } from "@/components/platform-icon";
+import { ALL_RATHINAM_HASHTAGS, RATHINAM_CORE_HASHTAGS } from "@/lib/branding/rathinam";
+import { toast } from "sonner";
 
 type DashboardSummary = {
   published: number;
@@ -38,30 +40,35 @@ const STAT_CONFIGS = [
     label: "Connected Channels",
     href: "accounts",
     icon: Share2,
+    badgeClass: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20",
   },
   {
     key: "published",
     label: "Published Posts",
     href: "history",
     icon: CheckCircle2,
+    badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
   },
   {
     key: "scheduled",
     label: "Scheduled Queue",
     href: "calendar",
     icon: Calendar,
+    badgeClass: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20",
   },
   {
     key: "pending",
     label: "Awaiting Review",
     href: "approvals",
     icon: Clock,
+    badgeClass: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
   },
   {
     key: "failed",
     label: "Failed Deliveries",
     href: "history?status=failed",
     icon: AlertCircle,
+    badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
   },
 ] as const;
 
@@ -98,30 +105,42 @@ export default function DashboardOverviewPage() {
 
   return (
     <div className="space-y-6">
-      {/* Workspace Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-border">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-            Overview
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Real-time status of your connected accounts, publishing schedule, and campaigns.
-          </p>
-        </div>
+      {/* Workspace Hero Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-indigo-500/20 bg-gradient-to-br from-indigo-50/90 via-card to-violet-50/70 dark:from-indigo-950/35 dark:via-card dark:to-violet-950/25 p-5 sm:p-6 shadow-xs">
+        <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 px-2.5 py-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-300">
+              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span>AI Publishing Engine Ready</span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+              Workspace Overview
+            </h1>
+            <p className="text-xs text-muted-foreground max-w-xl">
+              Manage connected social accounts, generate AI-grounded captions for photos &amp; videos, and automate cross-channel publishing.
+            </p>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <Link href="/dashboard/caption-studio">
-            <Button variant="outline" size="sm" className="h-9 text-xs rounded-lg gap-1.5 border-border">
-              <Sparkles size={13} className="text-muted-foreground" />
-              <span>AI Studio</span>
-            </Button>
-          </Link>
-          <Link href="/dashboard/create-post">
-            <Button variant="stitch" size="sm" className="h-9 text-xs rounded-lg gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs">
-              <Plus size={14} />
-              <span>Create Post</span>
-            </Button>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/dashboard/caption-studio">
+              <Button variant="outline" size="sm" className="h-9 text-xs rounded-xl gap-1.5 border-border bg-background/70 backdrop-blur-xs hover:bg-background">
+                <Sparkles size={13} className="text-indigo-500" />
+                <span>AI Studio</span>
+              </Button>
+            </Link>
+            <Link href="/dashboard/whatsapp">
+              <Button variant="outline" size="sm" className="h-9 text-xs rounded-xl gap-1.5 border-border bg-background/70 backdrop-blur-xs hover:bg-background">
+                <Share2 size={13} className="text-emerald-500" />
+                <span>WhatsApp</span>
+              </Button>
+            </Link>
+            <Link href="/dashboard/create-post">
+              <Button variant="stitch" size="sm" className="h-9 text-xs rounded-xl gap-1.5 btn-gradient px-4 font-semibold">
+                <Plus size={14} />
+                <span>Create Post</span>
+              </Button>
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -157,21 +176,17 @@ export default function DashboardOverviewPage() {
               key={stat.key}
               href={`/dashboard/${stat.href}`}
               className={cn(
-                "group p-4 rounded-xl border border-border bg-card hover:bg-muted/30 transition-all flex flex-col justify-between space-y-2",
-                isErrorStat && "border-rose-200 dark:border-rose-900/40 bg-rose-50/20 dark:bg-rose-950/10"
+                "group p-4 saas-card-interactive flex flex-col justify-between space-y-3",
+                isErrorStat && "border-rose-300/60 dark:border-rose-900/50 bg-rose-50/30 dark:bg-rose-950/15"
               )}
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-muted-foreground group-hover:text-foreground transition-colors">
                   {stat.label}
                 </span>
-                <Icon
-                  size={14}
-                  className={cn(
-                    "text-muted-foreground/70 group-hover:text-foreground transition-colors",
-                    isErrorStat && "text-rose-600 dark:text-rose-400"
-                  )}
-                />
+                <div className={cn("size-7 rounded-lg border flex items-center justify-center transition-transform group-hover:scale-105", stat.badgeClass)}>
+                  <Icon size={13} />
+                </div>
               </div>
               <div className="flex items-baseline justify-between">
                 <span
@@ -182,7 +197,7 @@ export default function DashboardOverviewPage() {
                 >
                   {val}
                 </span>
-                <ArrowUpRight size={13} className="text-muted-foreground/40 group-hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                <ArrowUpRight size={13} className="text-muted-foreground/40 group-hover:text-indigo-500 opacity-0 group-hover:opacity-100 transition-all" />
               </div>
             </Link>
           );
@@ -193,7 +208,7 @@ export default function DashboardOverviewPage() {
       <div className="grid gap-5 lg:grid-cols-12 items-start">
         
         {/* Left: 7-Day Schedule Distribution (7 cols) */}
-        <div className="lg:col-span-7 rounded-xl border border-border bg-card p-5 space-y-4">
+        <div className="lg:col-span-7 saas-card p-5 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-border">
             <div>
               <h2 className="text-sm font-semibold text-foreground">Upcoming Schedule</h2>
@@ -216,7 +231,7 @@ export default function DashboardOverviewPage() {
                     <div className="h-28 w-full rounded-lg bg-muted/40 p-1 flex items-end justify-center">
                       {item.count > 0 ? (
                         <div
-                          className="w-full rounded-md bg-indigo-600 text-white text-[10px] font-semibold flex items-center justify-center transition-all hover:bg-indigo-700"
+                          className="w-full rounded-lg bg-gradient-to-t from-indigo-600 via-violet-500 to-purple-500 text-white text-[10px] font-semibold flex items-center justify-center shadow-xs transition-all hover:brightness-110"
                           style={{ height: Math.max(22, Math.round((item.count / maxCount) * 100)) }}
                           title={`${item.count} post${item.count > 1 ? "s" : ""} on ${item.dateStr}`}
                         >
@@ -318,6 +333,81 @@ export default function DashboardOverviewPage() {
           )}
         </div>
 
+      </div>
+
+      {/* Campus Brand & Quick Hashtag Hub */}
+      <div className="rounded-xl border border-border bg-card p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
+              <Layers size={15} className="text-indigo-600 dark:text-indigo-400" />
+              <span>Rathinam Technical Campus — Ready Hashtag Suite</span>
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              One-click campus tags &amp; quick launchers across Instagram, Facebook, LinkedIn, YouTube, and WhatsApp.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                navigator.clipboard.writeText(RATHINAM_CORE_HASHTAGS.join(" "));
+                toast.success("Copied Official #RathinamTechnicalCampus hashtags!");
+              }}
+              className="h-8 text-xs rounded-lg"
+            >
+              Copy Core RTC Tags
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                navigator.clipboard.writeText(ALL_RATHINAM_HASHTAGS.join(" "));
+                toast.success(`Copied all ${ALL_RATHINAM_HASHTAGS.length} Rathinam Technical Campus hashtags!`);
+              }}
+              className="h-8 text-xs rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              Copy All RTC Hashtags
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {ALL_RATHINAM_HASHTAGS.slice(0, 14).map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(tag);
+                toast.success(`Copied ${tag}`);
+              }}
+              className="rounded-md border border-border bg-muted/30 hover:bg-indigo-500/10 hover:border-indigo-500/30 px-2 py-0.5 text-[11px] font-mono text-foreground transition-colors"
+              title="Click to copy hashtag"
+            >
+              {tag}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Link href="/dashboard/scripts" className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1">
+            <Video size={12} /> Script Studio
+          </Link>
+          <span className="text-muted-foreground">•</span>
+          <Link href="/dashboard/media" className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1">
+            <BarChart3 size={12} /> Media Library
+          </Link>
+          <span className="text-muted-foreground">•</span>
+          <Link href="/dashboard/whatsapp" className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1">
+            <Link2 size={12} /> WhatsApp OpenWA
+          </Link>
+          <span className="text-muted-foreground">•</span>
+          <Link href="/dashboard/profile" className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline">
+            Brand &amp; Campus Settings →
+          </Link>
+        </div>
       </div>
     </div>
   );

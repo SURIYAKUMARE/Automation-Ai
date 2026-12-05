@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { SocialPlatform } from "@/types";
 import { PlatformIcon } from "@/components/platform-icon";
+import { UploadPublishingSettings } from "@/components/dashboard/upload-publishing-settings";
 
 export default function AutomationSettingsPage() {
   const [isEnabled, setIsEnabled] = React.useState(false);
@@ -29,6 +30,30 @@ export default function AutomationSettingsPage() {
   const [requireReviewForVideos, setRequireReviewForVideos] = React.useState(true);
   const [delayMinutes, setDelayMinutes] = React.useState(5);
   const [isSaving, setIsSaving] = React.useState(false);
+  const handleUploadAutomationState = React.useCallback(() => {}, []);
+
+  React.useEffect(() => {
+    fetch("/api/automation/rules")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const rules = data?.rules;
+        if (!rules) return;
+        if (typeof rules.is_enabled === "boolean") setIsEnabled(rules.is_enabled);
+        if (rules.default_mode === "automatic" || rules.default_mode === "manual_approval") {
+          setDefaultMode(rules.default_mode);
+        }
+        if (typeof rules.default_language === "string") setDefaultLanguage(rules.default_language);
+        if (typeof rules.default_tone === "string") setDefaultTone(rules.default_tone);
+        if (Array.isArray(rules.enabled_platforms)) setEnabledPlatforms(rules.enabled_platforms);
+        if (typeof rules.require_review_for_videos === "boolean") {
+          setRequireReviewForVideos(rules.require_review_for_videos);
+        }
+        if (typeof rules.delay_minutes_before_publish === "number") {
+          setDelayMinutes(rules.delay_minutes_before_publish);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const togglePlatform = (p: SocialPlatform) => {
     setEnabledPlatforms((prev) =>
@@ -43,7 +68,6 @@ export default function AutomationSettingsPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userId: "00000000-0000-0000-0000-000000000001",
           isEnabled,
           defaultMode,
           defaultLanguage,
@@ -211,6 +235,9 @@ export default function AutomationSettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Mode A Direct Auto-Upload Publishing Settings */}
+      <UploadPublishingSettings onEnabledChange={handleUploadAutomationState} busy={isSaving} />
     </div>
   );
 }

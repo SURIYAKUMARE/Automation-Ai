@@ -3,14 +3,17 @@ import { getAccountAccessToken } from '@/lib/publishing/engine';
 
 type Database = ReturnType<typeof createAdminClient>;
 
-export async function reconcileYouTubeProcessing(db: Database) {
+export async function reconcileYouTubeProcessing(db: Database, ownerId?: string) {
   const { data, error } = await db.from('post_targets')
     .select('id,external_post_id,post:posts!inner(user_id),account:social_accounts(*)')
     .eq('platform', 'youtube').eq('status', 'processing').not('external_post_id', 'is', null)
     .lt('updated_at', new Date(Date.now() - 60_000).toISOString())
-    .order('updated_at').limit(3);
+    .order('updated_at').limit(ownerId ? 10 : 3);
   if (error) throw error;
-  return Promise.all(data.map(async (target) => {
+  const rows = ownerId
+    ? data.filter((t) => (t.post as unknown as { user_id: string }).user_id === ownerId)
+    : data;
+  return Promise.all(rows.map(async (target) => {
     const account = target.account as unknown as Parameters<typeof getAccountAccessToken>[1] | null;
     const post = target.post as unknown as { user_id: string };
     let outcome: 'processing' | 'published' | 'failed' = 'processing';

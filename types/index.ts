@@ -103,6 +103,7 @@ export interface Post {
   id: string;
   user_id: string;
   media_asset_id?: string | null;
+  media_asset_ids?: string[];
   title?: string | null;
   raw_prompt?: string | null;
   publishing_mode: PublishingMode;
@@ -113,6 +114,7 @@ export interface Post {
   created_at: string;
   updated_at: string;
   media?: MediaAsset | null;
+  media_items?: MediaAsset[];
   variants?: PostVariant[];
   targets?: PostTarget[];
 }

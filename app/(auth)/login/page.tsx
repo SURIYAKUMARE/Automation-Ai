@@ -25,12 +25,26 @@ export default function LoginPage() {
   const [errorMessage, setErrorMessage] = React.useState("");
   const [showForgotPassword, setShowForgotPassword] = React.useState(false);
   const [resetEmailSent, setResetEmailSent] = React.useState(false);
+  const [recoveryToken, setRecoveryToken] = React.useState("");
+  const [newPassword, setNewPassword] = React.useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = React.useState("");
 
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("error");
     if (code && Object.hasOwn(GOOGLE_ERRORS, code)) {
       setErrorMessage(GOOGLE_ERRORS[code]);
+    }
+
+    if (window.location.hash) {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const type = hashParams.get("type");
+      const accessToken = hashParams.get("access_token");
+      if (type === "recovery" && accessToken) {
+        setRecoveryToken(accessToken);
+        setErrorMessage("");
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
     }
   }, []);
 
@@ -76,14 +90,70 @@ export default function LoginPage() {
     window.location.assign(new URL("/api/auth/google", window.location.origin));
   };
 
-  const handleForgotPassword = (e: React.FormEvent) => {
+  const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) {
       toast.error("Please enter your account email address first.");
       return;
     }
-    setResetEmailSent(true);
-    toast.success("Password reset instructions sent if an account matches.");
+    setIsLoading(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "Could not send password recovery email.");
+        return;
+      }
+      setResetEmailSent(true);
+      toast.success(data.message || "Password reset instructions sent if an account matches.");
+    } catch {
+      toast.error("Could not send password recovery email.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCompleteRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage("");
+    if (newPassword.length < 6) {
+      setErrorMessage("New password must be at least 6 characters long.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMessage("Passwords do not match.");
+      return;
+    }
+    setIsLoading(true);
+    const toastId = toast.loading("Updating password...");
+    try {
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accessToken: recoveryToken, password: newPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      toast.dismiss(toastId);
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Could not update password.");
+      }
+      if (data.email) setEmail(data.email);
+      setRecoveryToken("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      toast.success(data.message || "Password updated. Sign in with your new password.");
+    } catch (err) {
+      toast.dismiss(toastId);
+      const msg = err instanceof Error ? err.message : "Could not update password.";
+      setErrorMessage(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -113,6 +183,58 @@ export default function LoginPage() {
             </div>
           )}
 
+          {recoveryToken ? (
+            <form onSubmit={handleCompleteRecovery} className="space-y-3.5">
+              <div className="p-3 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-xs text-foreground">
+                Recovery session verified. Choose a new password for your account.
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">New Password</label>
+                <Input
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  className="text-xs h-9 rounded-lg"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">Confirm Password</label>
+                <Input
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="text-xs h-9 rounded-lg"
+                />
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setRecoveryToken("")}
+                  disabled={isLoading}
+                  className="h-9 text-xs rounded-lg"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isLoading}
+                  className="flex-1 h-9 font-semibold text-xs rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+                >
+                  {isLoading ? "Updating..." : "Update Password"}
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <>
           {/* Google Sign-in */}
           <Button
             type="button"
@@ -229,6 +351,8 @@ export default function LoginPage() {
               <ArrowRight className="size-3.5" />
             </Button>
           </form>
+            </>
+          )}
         </CardContent>
 
         <CardFooter className="border-t border-border py-3 px-6 flex items-center justify-center text-xs text-muted-foreground bg-muted/20">

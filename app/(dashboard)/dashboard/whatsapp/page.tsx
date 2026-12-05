@@ -31,6 +31,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { RATHINAM_CORE_HASHTAGS } from "@/lib/branding/rathinam";
 
 interface OpenWaSession {
   id: string;
@@ -55,6 +56,16 @@ interface TransmissionLog {
 
 const PRESET_TEMPLATES = [
   {
+    title: "RTC Campus Event",
+    icon: "🎓",
+    message: "🎓 Rathinam Technical Campus: Don't miss today's innovation symposium & project expo in Coimbatore! Join students and mentors on campus. #RathinamTechnicalCampus #RTC #Coimbatore",
+  },
+  {
+    title: "RTC Placement Drive",
+    icon: "💼",
+    message: "💼 Rathinam Technical Campus Placement Cell: Registration is now open for this week's campus recruitment drive. Check your department portal for eligibility and venue timings. #RathinamTechnicalCampus #CampusPlacements #RTCCoimbatore",
+  },
+  {
     title: "Campaign Published",
     icon: "🚀",
     message: "🚀 SocialSync AI: Your post 'Spring Feature Release' has been published across Instagram, LinkedIn, and Facebook! View live performance in your dashboard.",
@@ -64,27 +75,14 @@ const PRESET_TEMPLATES = [
     icon: "⏰",
     message: "⏰ Reminder: Your scheduled campaign is set to publish tomorrow at 10:00 AM across your connected social accounts.",
   },
-  {
-    title: "Customer Welcome",
-    icon: "👋",
-    message: "👋 Hi! Welcome to SocialSync AI. Your multi-platform social media publishing and automation system is now active.",
-  },
-  {
-    title: "Analytics Digest",
-    icon: "📈",
-    message: "📈 Weekly Digest: Your published posts reached 14,200 impressions this week with a 99.4% publishing success rate across all channels.",
-  },
 ];
-
-const OPENWA_API_KEY = "owa_k1_f898a06df01cf602a6c5fded1f9c6817e876a23ba2c0149902fb686b909740de";
 
 export default function WhatsAppGatewayPage() {
   const [activeTab, setActiveTab] = React.useState<"tester" | "sessions" | "logs">("tester");
-  const [phoneNumber, setPhoneNumber] = React.useState("+91 94456 48373");
-  const [message, setMessage] = React.useState("🚀 SocialSync AI: Automated WhatsApp messaging is now 100% active and connected via OpenWA Gateway!");
+  const [phoneNumber, setPhoneNumber] = React.useState("");
+  const [message, setMessage] = React.useState("🚀 SocialSync AI: Automated WhatsApp messaging is connected via OpenWA Gateway!");
   const [isSending, setIsSending] = React.useState(false);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
-  const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
 
   // OpenWA Status State
   const [isOnline, setIsOnline] = React.useState(false);
@@ -288,13 +286,6 @@ export default function WhatsAppGatewayPage() {
     void fetchLogs();
   }, [fetchStatus, fetchLogs]);
 
-  const copyToClipboard = (text: string, label: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(label);
-    setTimeout(() => setCopiedKey(null), 2000);
-    toast.success(`Copied ${label} to clipboard`);
-  };
-
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!phoneNumber.trim() || !message.trim()) {
@@ -454,22 +445,15 @@ export default function WhatsAppGatewayPage() {
           <CardHeader className="pb-2">
             <CardDescription className="text-xs">Authentication</CardDescription>
             <CardTitle className="text-sm font-semibold flex items-center justify-between">
-              <span>Admin API Key</span>
-              <button
-                type="button"
-                onClick={() => copyToClipboard(OPENWA_API_KEY, "API Key")}
-                className="text-xs text-indigo-600 hover:text-indigo-500 flex items-center gap-1 cursor-pointer"
-              >
-                {copiedKey === "API Key" ? <Check className="size-3" /> : <Copy className="size-3" />}
-                <span>{copiedKey === "API Key" ? "Copied" : "Copy Key"}</span>
-              </button>
+              <span>Server Gateway Auth</span>
+              <span className="text-[11px] font-mono text-emerald-500">Protected</span>
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground space-y-1.5">
             <div className="flex items-center justify-between">
               <span>Key:</span>
               <code className="text-[10px] font-mono text-foreground truncate max-w-[170px]">
-                {OPENWA_API_KEY.slice(0, 16)}...
+                Managed via server env
               </code>
             </div>
             <div className="flex items-center justify-between">
@@ -577,11 +561,11 @@ export default function WhatsAppGatewayPage() {
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-foreground flex items-center justify-between">
                       <span>Destination Phone Number (with Country Code)</span>
-                      <span className="text-[10px] text-muted-foreground">e.g. +91 94456 48373</span>
+                      <span className="text-[10px] text-muted-foreground">e.g. +1 555 019 2834</span>
                     </label>
                     <Input
                       type="text"
-                      placeholder="+91 94456 48373 or 919445648373"
+                      placeholder="+1 555 019 2834 or 15550192834"
                       value={phoneNumber}
                       onChange={(e) => setPhoneNumber(e.target.value)}
                       className="font-mono text-xs h-9"
@@ -606,6 +590,32 @@ export default function WhatsAppGatewayPage() {
                       className="text-xs resize-none"
                       required
                     />
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const core = RATHINAM_CORE_HASHTAGS.slice(0, 6).join(" ");
+                          setMessage((curr) =>
+                            curr.includes("#RathinamTechnicalCampus") ? curr : `${curr.trim()}\n\n${core}`.trim()
+                          );
+                        }}
+                        className="rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 transition-colors"
+                      >
+                        + Add #RathinamTechnicalCampus Tags
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const all = RATHINAM_CORE_HASHTAGS.join(" ");
+                          setMessage((curr) =>
+                            curr.includes("#ProudRathinamite") ? curr : `${curr.trim()}\n\n${all}`.trim()
+                          );
+                        }}
+                        className="rounded-md border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 transition-colors"
+                      >
+                        + All RTC Official Hashtags
+                      </button>
+                    </div>
                   </div>
 
                   {/* Submit Button */}
@@ -896,7 +906,7 @@ export default function WhatsAppGatewayPage() {
                         <Input
                           value={pairingPhone}
                           onChange={(e) => setPairingPhone(e.target.value)}
-                          placeholder="e.g. 919445648373"
+                          placeholder="e.g. 15550192834"
                           className="h-8 text-xs font-mono"
                         />
                         <Button

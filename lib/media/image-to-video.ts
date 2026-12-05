@@ -300,3 +300,107 @@ export async function autoFormatImage(
 export async function formatImageForInstagram(imageFile: File): Promise<File> {
   return autoFormatImage(imageFile, { format: "jpeg", targetRatio: "auto" });
 }
+
+/**
+ * Converts 1 to 10 images into a single 1080p slideshow video (MP4 via FFmpeg, or browser Canvas WebM fallback).
+ */
+export async function convertImagesToSlideshowVideo(
+  imageFiles: File[],
+  secondsPerSlide = 4
+): Promise<File> {
+  if (imageFiles.length === 0) throw new Error("Select at least one image.");
+  if (imageFiles.length === 1) return convertImageToVideo(imageFiles[0], 30);
+
+  try {
+    const formData = new FormData();
+    for (const file of imageFiles.slice(0, 10)) {
+      formData.append("files", file);
+    }
+    formData.append("duration", String(imageFiles.slice(0, 10).length * secondsPerSlide));
+
+    const response = await fetch("/api/media/convert-to-video", {
+      method: "POST",
+      body: formData,
+    });
+    if (response.ok) {
+      const blob = await response.blob();
+      const baseName = imageFiles[0].name.replace(/\.[^/.]+$/, "");
+      return new File([blob], `${baseName}-carousel-youtube.mp4`, {
+        type: "video/mp4",
+        lastModified: Date.now(),
+      });
+    }
+  } catch {
+    // Fall back to Canvas slideshow recorder
+  }
+
+  // Client-side multi-slide Canvas fallback
+  const imgs = await Promise.all(
+    imageFiles.slice(0, 10).map(
+      (file) =>
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image();
+          const u = URL.createObjectURL(file);
+          img.onload = () => {
+            URL.revokeObjectURL(u);
+            resolve(img);
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(u);
+            reject(new Error("Could not load image " + file.name));
+          };
+          img.src = u;
+        })
+    )
+  );
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 1920;
+  canvas.height = 1080;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Browser canvas unavailable.");
+
+  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+    ? "video/webm;codecs=vp9"
+    : "video/webm";
+  const stream = canvas.captureStream(25);
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3_500_000 });
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (e) => {
+    if (e.data.size > 0) chunks.push(e.data);
+  };
+
+  return new Promise((resolve, reject) => {
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: "video/webm" });
+      const baseName = imageFiles[0].name.replace(/\.[^/.]+$/, "");
+      resolve(new File([blob], `${baseName}-carousel-youtube.webm`, { type: "video/webm", lastModified: Date.now() }));
+    };
+    recorder.onerror = () => reject(new Error("Slideshow recording failed."));
+
+    recorder.start(250);
+    const totalMs = imgs.length * secondsPerSlide * 1000;
+    const start = performance.now();
+
+    const drawSlide = (img: HTMLImageElement) => {
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    };
+
+    const tick = () => {
+      const elapsed = performance.now() - start;
+      const slideIdx = Math.min(imgs.length - 1, Math.floor(elapsed / (secondsPerSlide * 1000)));
+      drawSlide(imgs[slideIdx]);
+      if (elapsed < totalMs && recorder.state === "recording") {
+        window.setTimeout(tick, 200);
+      } else if (recorder.state === "recording") {
+        recorder.stop();
+      }
+    };
+    tick();
+  });
+}

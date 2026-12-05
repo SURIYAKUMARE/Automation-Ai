@@ -26,6 +26,14 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { SocialPlatform } from "@/types";
 import { PlatformIcon } from "@/components/platform-icon";
+import { ALL_RATHINAM_HASHTAGS, parseHashtagList, RATHINAM_CORE_HASHTAGS } from "@/lib/branding/rathinam";
+
+const CAMPUS_SCRIPT_PRESETS = [
+  { label: "RTC Campus Life Tour", topic: "A Day in the Life at Rathinam Technical Campus Coimbatore" },
+  { label: "RTC Placement Success", topic: "How Students at Rathinam Technical Campus Crack Top Tech Placements" },
+  { label: "RTC Hackathon & Innovation", topic: "Inside the 24-Hour AI & Engineering Hackathon at Rathinam Technical Campus" },
+  { label: "RTC Admissions Guide", topic: "Why Choose Rathinam Technical Campus for B.E. and B.Tech in Coimbatore" },
+] as const;
 
 interface TrendingTopic {
   category: string;
@@ -56,7 +64,7 @@ export default function ScriptStudioPage() {
   const [platform, setPlatform] = React.useState<"youtube" | "instagram">("youtube");
   const [tone, setTone] = React.useState("Professional");
   const [language, setLanguage] = React.useState("English");
-  const [apiKey, setApiKey] = React.useState("sk-fbpKp0t1xkTnqvnGLtq1sdG3KFVHeiSFBtYf1FoFCbgpIC19");
+  const [apiKey, setApiKey] = React.useState("");
   const [showKeyInput, setShowKeyInput] = React.useState(false);
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [trendingTopics, setTrendingTopics] = React.useState<TrendingTopic[]>([]);
@@ -129,6 +137,22 @@ export default function ScriptStudioPage() {
 
   const handleSendToCreatePost = () => {
     if (!script) return;
+    try {
+      const hookLead = script.hooks?.[0]?.text ? `${script.hooks[0].text}\n\n` : "";
+      sessionStorage.setItem(
+        "socialsync_composer_handoff",
+        JSON.stringify({
+          platform: script.platform,
+          selectedPlatforms: [script.platform],
+          topicPrompt: script.title,
+          title: script.title,
+          caption: `${hookLead}${script.caption || ""}`.trim(),
+          hashtags: (script.hashtags || []).join(" "),
+        })
+      );
+    } catch {
+      // Fall back to query params below
+    }
     const query = new URLSearchParams({
       platform: script.platform,
       prompt: script.title,
@@ -239,6 +263,27 @@ export default function ScriptStudioPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-semibold text-muted-foreground block">
+              Rathinam Technical Campus Presets:
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {CAMPUS_SCRIPT_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setTopic(preset.topic);
+                    void handleGenerate(preset.topic);
+                  }}
+                  className="rounded-md border border-indigo-500/25 bg-indigo-500/5 hover:bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 transition-colors"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
             <div className="sm:col-span-6 space-y-1.5">
               <label className="text-xs font-semibold text-foreground">Video Topic or Raw Idea</label>
@@ -427,8 +472,39 @@ export default function ScriptStudioPage() {
 
           {/* Caption & Hashtags */}
           <Card className="border-border bg-card shadow-sm">
-            <CardHeader className="pb-3">
+            <CardHeader className="pb-3 flex flex-row flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-sm font-bold">Caption &amp; Viral Hashtags</CardTitle>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setScript((prev) =>
+                      prev
+                        ? { ...prev, hashtags: parseHashtagList([...RATHINAM_CORE_HASHTAGS, ...prev.hashtags]).slice(0, 30) }
+                        : prev
+                    )
+                  }
+                  className="h-7 text-[11px] border-indigo-500/30 text-indigo-600 dark:text-indigo-400"
+                >
+                  + Official RTC Tags
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() =>
+                    setScript((prev) =>
+                      prev
+                        ? { ...prev, hashtags: parseHashtagList([...ALL_RATHINAM_HASHTAGS, ...prev.hashtags]).slice(0, 30) }
+                        : prev
+                    )
+                  }
+                  className="h-7 text-[11px] bg-indigo-600 hover:bg-indigo-700 text-white"
+                >
+                  + All #RathinamTechnicalCampus
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
               <div className="p-3 rounded-lg border border-border bg-muted/20 text-foreground whitespace-pre-wrap leading-relaxed">

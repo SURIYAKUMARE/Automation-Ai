@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSessionUser } from '@/lib/auth/session';
+import { providerConfigured, socialPlatforms } from '@/lib/auth/social-oauth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { platformSchema, postIdSchema } from '@/lib/publishing/campaign';
 import { getPlatformAdapter } from '@/integrations';
@@ -20,7 +21,8 @@ export async function GET(req: NextRequest) {
       ...account,
       expires_in_days: account.token_expires_at ? Math.max(0, Math.ceil((Date.parse(account.token_expires_at) - Date.now()) / 86_400_000)) : null,
     }));
-    return NextResponse.json({ success: true, accounts, total: accounts.length });
+    const oauthConfigured = Object.fromEntries(socialPlatforms.map((p) => [p, providerConfigured(p)]));
+    return NextResponse.json({ success: true, accounts, total: accounts.length, oauthConfigured });
   } catch {
     return NextResponse.json({ error: 'Could not load connected accounts' }, { status: 503 });
   }
@@ -48,12 +50,12 @@ export async function POST(req: NextRequest) {
     try {
       const db = createAdminClient();
       const { data: account, error } = await db.from('social_accounts')
-        .select('id,user_id,platform,status,external_account_id,encrypted_access_token,encrypted_refresh_token,token_expires_at')
+        .select('id,user_id,platform,status,external_account_id,encrypted_access_token,encrypted_refresh_token,token_expires_at,metadata')
         .eq('id', id.data).eq('user_id', user.id).eq('status', 'active').maybeSingle();
       if (error) throw error;
       if (!account) return NextResponse.json({ error: 'Connected account unavailable' }, { status: 404 });
       const token = await getAccountAccessToken(db, account);
-      const valid = token && await getPlatformAdapter(account.platform).validateToken(token, account.external_account_id);
+      const valid = token && await getPlatformAdapter(account.platform).validateToken(token, account.external_account_id, account.metadata);
       if (!valid) return NextResponse.json({ error: 'The provider could not verify this connection. Reconnect the account and try again.' }, { status: 409 });
       const now = new Date().toISOString();
       const saved = await db.from('social_accounts').update({ last_validated_at: now })
@@ -75,72 +77,228 @@ export async function POST(req: NextRequest) {
   const { platform, accessToken } = input.data;
 
   try {
-    let externalAccountId = '';
-    let accountName = '';
-    let accountHandle = '';
-    let avatarUrl: string | null = null;
-    let grantedScopes: string[] = [];
-    let tokenToSave = accessToken;
-    let metadata: Record<string, any> = {};
-    let refreshTokenToSave: string | undefined = input.data.refreshToken;
-    let customClientId: string | undefined;
-    let customClientSecret: string | undefined;
+    type AccountToUpsert = {
+      externalAccountId: string;
+      accountName: string;
+      accountHandle: string;
+      avatarUrl: string | null;
+      grantedScopes: string[];
+      accessToken: string;
+      refreshToken?: string;
+      metadata: Record<string, any>;
+    };
+    const accountsToUpsert: AccountToUpsert[] = [];
 
     if (platform === 'instagram' || platform === 'facebook') {
-      const graph = 'https://graph.facebook.com/' + (process.env.META_GRAPH_VERSION || 'v23.0');
+      const version = process.env.META_GRAPH_VERSION || 'v23.0';
+      const graph = 'https://graph.facebook.com/' + version;
       const headers = { Authorization: 'Bearer ' + accessToken };
       const fields = 'id,name,access_token,picture,instagram_business_account{id,username,name,profile_picture_url}';
       type Profile = { id: string; name?: string; username?: string; profile_picture_url?: string };
-      type Page = { id: string; name: string; access_token?: string; picture?: { data?: { url?: string } }; instagram_business_account?: Profile };
+      type Page = {
+        id: string;
+        name: string;
+        category?: string;
+        access_token?: string;
+        picture?: { data?: { url?: string } };
+        instagram_business_account?: Profile;
+      };
+
       const response = await fetch(graph + '/me/accounts?fields=' + fields, { headers });
       const result = response.ok ? await response.json() : {};
       const pages: Page[] = Array.isArray(result.data) ? result.data : [];
+
+      let skipPermissionsCheck = false;
       if (platform === 'facebook') {
-        let page = pages.find(item => item.access_token && (!input.data.pageId || item.id === input.data.pageId));
-        if (!page) {
+        const filteredPages = pages.filter((item) => item.access_token && (!input.data.pageId || item.id === input.data.pageId));
+        if (filteredPages.length > 0) {
+          for (const page of filteredPages) {
+            accountsToUpsert.push({
+              externalAccountId: page.id,
+              accountName: page.name,
+              accountHandle: page.name,
+              avatarUrl: page.picture?.data?.url || null,
+              grantedScopes: ['pages_manage_posts', 'pages_read_engagement'],
+              accessToken: page.access_token || accessToken,
+              metadata: { source: 'user_token_pages' },
+            });
+          }
+        } else {
+          // Support pasting a Facebook Page Access Token directly
           const direct = await fetch(graph + '/me?fields=id,name,category,picture', { headers });
           const profile = direct.ok ? await direct.json() : null;
-          if (profile?.category && profile.id && (!input.data.pageId || profile.id === input.data.pageId)) page = profile;
+          if (profile?.id && profile?.name && (profile.category || input.data.pageId)) {
+            if (!input.data.pageId || profile.id === input.data.pageId) {
+              skipPermissionsCheck = Boolean(profile.category);
+              accountsToUpsert.push({
+                externalAccountId: profile.id,
+                accountName: profile.name,
+                accountHandle: profile.name,
+                avatarUrl: profile.picture?.data?.url || null,
+                grantedScopes: ['pages_manage_posts', 'pages_read_engagement'],
+                accessToken,
+                metadata: { source: 'page_token_direct' },
+              });
+            }
+          }
         }
-        if (!page?.id || !page.name) return NextResponse.json({ error: 'No managed Facebook Page found. Use Connect and select your Page.' }, { status: 422 });
-        externalAccountId = page.id;
-        accountName = page.name;
-        accountHandle = page.name;
-        tokenToSave = page.access_token || accessToken;
-        avatarUrl = page.picture?.data?.url || null;
+        if (accountsToUpsert.length === 0) {
+          return NextResponse.json({
+            error: 'No managed Facebook Page found. Pass a Facebook User Token with pages_manage_posts or a direct Page Access Token.',
+          }, { status: 422 });
+        }
       } else {
-        let profile = pages.find(item => item.instagram_business_account?.id && (!input.data.pageId || item.id === input.data.pageId))?.instagram_business_account;
-        if (!profile && !input.data.pageId) {
-          const assigned = await fetch(graph + '/me/assigned_instagram_accounts?fields=id,username,name,profile_picture_url', { headers });
-          if (assigned.ok) profile = (await assigned.json()).data?.[0];
+        // 1) User token with pages -> instagram_business_account
+        const igPages = pages.filter((item) => item.instagram_business_account?.id && (!input.data.pageId || item.id === input.data.pageId));
+        for (const page of igPages) {
+          const ig = page.instagram_business_account!;
+          const uname = ig.username || ig.name || ig.id;
+          accountsToUpsert.push({
+            externalAccountId: ig.id,
+            accountName: ig.name || uname,
+            accountHandle: uname.startsWith('@') ? uname : '@' + uname,
+            avatarUrl: ig.profile_picture_url || null,
+            grantedScopes: ['instagram_content_publish', 'instagram_basic'],
+            accessToken,
+            metadata: { pageId: page.id, apiHost: 'graph.facebook.com' },
+          });
         }
-        if (!profile?.id || !profile.username) return NextResponse.json({ error: 'No professional Instagram account found. Check the Page connection and try again.' }, { status: 422 });
-        externalAccountId = profile.id;
-        accountName = profile.name || profile.username;
-        accountHandle = '@' + profile.username;
-        avatarUrl = profile.profile_picture_url || null;
+
+        // 2) User token -> assigned_instagram_accounts
+        if (accountsToUpsert.length === 0 && !input.data.pageId) {
+          const assigned = await fetch(graph + '/me/assigned_instagram_accounts?fields=id,username,name,profile_picture_url', { headers });
+          if (assigned.ok) {
+            const rows: Profile[] = (await assigned.json()).data || [];
+            for (const ig of rows) {
+              if (!ig?.id) continue;
+              const uname = ig.username || ig.name || ig.id;
+              accountsToUpsert.push({
+                externalAccountId: ig.id,
+                accountName: ig.name || uname,
+                accountHandle: uname.startsWith('@') ? uname : '@' + uname,
+                avatarUrl: ig.profile_picture_url || null,
+                grantedScopes: ['instagram_content_publish', 'instagram_basic'],
+                accessToken,
+                metadata: { apiHost: 'graph.facebook.com' },
+              });
+            }
+          }
+        }
+
+        // 3) Direct Page Access Token linked to an Instagram Business Account
+        if (accountsToUpsert.length === 0) {
+          const directPage = await fetch(
+            graph + '/me?fields=id,name,category,instagram_business_account{id,username,name,profile_picture_url}',
+            { headers }
+          );
+          if (directPage.ok) {
+            const pageData = (await directPage.json()) as Page;
+            const ig = pageData.instagram_business_account;
+            if (ig?.id && (!input.data.pageId || pageData.id === input.data.pageId)) {
+              skipPermissionsCheck = true;
+              const uname = ig.username || ig.name || ig.id;
+              accountsToUpsert.push({
+                externalAccountId: ig.id,
+                accountName: ig.name || uname,
+                accountHandle: uname.startsWith('@') ? uname : '@' + uname,
+                avatarUrl: ig.profile_picture_url || null,
+                grantedScopes: ['instagram_content_publish', 'instagram_basic'],
+                accessToken,
+                metadata: { pageId: pageData.id, apiHost: 'graph.facebook.com', source: 'page_token_direct' },
+              });
+            }
+          }
+        }
+
+        // 4) Instagram API with Instagram Login token (graph.instagram.com)
+        if (accountsToUpsert.length === 0) {
+          let igMeRes = await fetch(
+            `https://graph.instagram.com/${version}/me?fields=user_id,username,name,profile_picture_url,account_type`,
+            { headers }
+          ).catch(() => null);
+          if (igMeRes && !igMeRes.ok) {
+            igMeRes = await fetch('https://graph.instagram.com/me?fields=id,username,account_type', { headers }).catch(() => null);
+          }
+          if (igMeRes?.ok) {
+            const igMe = await igMeRes.json();
+            const igId = igMe.user_id || igMe.id;
+            if (igId && igMe.username) {
+              skipPermissionsCheck = true;
+              const uname = String(igMe.username);
+              accountsToUpsert.push({
+                externalAccountId: String(igId),
+                accountName: igMe.name || uname,
+                accountHandle: uname.startsWith('@') ? uname : '@' + uname,
+                avatarUrl: igMe.profile_picture_url || null,
+                grantedScopes: ['instagram_business_basic', 'instagram_business_content_publish'],
+                accessToken,
+                metadata: { apiHost: 'graph.instagram.com', accountType: igMe.account_type || 'BUSINESS' },
+              });
+            }
+          }
+        }
+
+        if (accountsToUpsert.length === 0) {
+          return NextResponse.json({
+            error: 'No professional Instagram account found. Ensure your Instagram Business/Creator account is linked to a Facebook Page, or paste an Instagram Business Login token.',
+          }, { status: 422 });
+        }
       }
-      const required = platform === 'facebook' ? ['pages_manage_posts'] : ['instagram_content_publish'];
-      const permissions = await fetch(graph + '/me/permissions', { headers });
-      const rows = permissions.ok ? (await permissions.json()).data : [];
-      grantedScopes = Array.isArray(rows) ? rows.filter((r: { status: string }) => r.status === 'granted').map((r: { permission: string }) => r.permission) : [];
-      if (!required.every(scope => grantedScopes.includes(scope))) return NextResponse.json({ error: 'Publishing permission could not be confirmed. Use Connect to authorize your account.' }, { status: 422 });
+
+      if (!skipPermissionsCheck) {
+        const required = platform === 'facebook' ? ['pages_manage_posts'] : ['instagram_content_publish'];
+        const permissions = await fetch(graph + '/me/permissions', { headers });
+        const rows = permissions.ok ? (await permissions.json()).data : [];
+        const granted = Array.isArray(rows)
+          ? rows.filter((r: { status: string }) => r.status === 'granted').map((r: { permission: string }) => r.permission)
+          : [];
+        if (!required.every((scope) => granted.includes(scope))) {
+          return NextResponse.json({
+            error: `Missing required ${required.join(', ')} permission on this Meta token.`,
+          }, { status: 422 });
+        }
+        accountsToUpsert.forEach((item) => { item.grantedScopes = granted; });
+      }
     } else if (platform === 'linkedin') {
       const liRes = await fetch('https://api.linkedin.com/v2/userinfo', {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
-      if (!liRes.ok) {
-        return NextResponse.json({ error: 'Invalid LinkedIn access token or expired session.' }, { status: 400 });
+      if (liRes.ok) {
+        const liData = await liRes.json();
+        accountsToUpsert.push({
+          externalAccountId: liData.sub,
+          accountName: liData.name || 'LinkedIn Member',
+          accountHandle: liData.email || `@${liData.name || 'linkedin'}`,
+          avatarUrl: liData.picture || null,
+          grantedScopes: ['openid', 'profile', 'email', 'w_member_social'],
+          accessToken,
+          metadata: liData,
+        });
+      } else {
+        const meRes = await fetch('https://api.linkedin.com/v2/me', {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!meRes.ok) {
+          return NextResponse.json({ error: 'Invalid LinkedIn access token or expired session.' }, { status: 400 });
+        }
+        const meData = await meRes.json();
+        const fullName = [meData.localizedFirstName, meData.localizedLastName].filter(Boolean).join(' ') || 'LinkedIn Member';
+        accountsToUpsert.push({
+          externalAccountId: meData.id,
+          accountName: fullName,
+          accountHandle: `@${fullName.replace(/\s+/g, '').toLowerCase()}`,
+          avatarUrl: null,
+          grantedScopes: ['w_member_social'],
+          accessToken,
+          metadata: meData,
+        });
       }
-      const liData = await liRes.json();
-      externalAccountId = liData.sub;
-      accountName = liData.name || 'LinkedIn Member';
-      accountHandle = liData.email || `@${liData.name}`;
-      avatarUrl = liData.picture || null;
-      grantedScopes = ['openid', 'profile', 'email', 'w_member_social'];
-      metadata = liData;
     } else if (platform === 'youtube') {
       let resolvedToken = accessToken;
+      let refreshTokenToSave = input.data.refreshToken;
+      let customClientId: string | undefined;
+      let customClientSecret: string | undefined;
+
       if (accessToken.startsWith('{') && accessToken.endsWith('}')) {
         try {
           const parsed = JSON.parse(accessToken);
@@ -150,7 +308,6 @@ export async function POST(req: NextRequest) {
           if (parsed.client_secret) customClientSecret = parsed.client_secret;
         } catch {}
       }
-      tokenToSave = resolvedToken;
 
       const ytRes = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {
         headers: { Authorization: `Bearer ${resolvedToken}` },
@@ -162,66 +319,74 @@ export async function POST(req: NextRequest) {
       if (!ytData.items || ytData.items.length === 0) {
         return NextResponse.json({ error: 'No YouTube channel found for this Google account.' }, { status: 400 });
       }
-      const channel = ytData.items[0];
-      externalAccountId = channel.id;
-      accountName = channel.snippet?.title || 'YouTube Channel';
-      accountHandle = channel.snippet?.customUrl || `@${channel.snippet?.title}`;
-      avatarUrl = channel.snippet?.thumbnails?.default?.url || null;
-      grantedScopes = ['youtube.upload', 'youtube.readonly'];
-      metadata = {
-        ...channel,
-        ...(customClientId ? { clientId: customClientId } : {}),
-        ...(customClientSecret ? { clientSecret: customClientSecret } : {}),
-      };
+      for (const channel of ytData.items) {
+        accountsToUpsert.push({
+          externalAccountId: channel.id,
+          accountName: channel.snippet?.title || 'YouTube Channel',
+          accountHandle: channel.snippet?.customUrl || `@${channel.snippet?.title || channel.id}`,
+          avatarUrl: channel.snippet?.thumbnails?.default?.url || null,
+          grantedScopes: ['youtube.upload', 'youtube.readonly'],
+          accessToken: resolvedToken,
+          refreshToken: refreshTokenToSave,
+          metadata: {
+            ...channel,
+            ...(customClientId ? { clientId: customClientId } : {}),
+            ...(customClientSecret ? { clientSecret: customClientSecret } : {}),
+          },
+        });
+      }
     }
 
-    // Encrypt token
     const { encryptToken } = await import('@/lib/security/encryption');
-    const encryptedToken = encryptToken(tokenToSave);
-
     const db = createAdminClient();
-    // Ensure profile exists
+    const nowIso = new Date().toISOString();
+
     await db.from('profiles').upsert({
       id: user.id,
       email: user.email,
       full_name: user.name || user.email.split('@')[0],
       avatar_url: user.avatarUrl || null,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'id' });
+      updated_at: nowIso,
+    }, { onConflict: 'id', ignoreDuplicates: true });
 
-    const { data: savedAccount, error: saveError } = await db.from('social_accounts').upsert({
-      user_id: user.id,
-      platform,
-      external_account_id: externalAccountId,
-      account_name: accountName,
-      account_handle: accountHandle,
-      avatar_url: avatarUrl,
-      granted_scopes: grantedScopes,
-      encrypted_access_token: encryptedToken,
-      ...(refreshTokenToSave ? { encrypted_refresh_token: encryptToken(refreshTokenToSave) } : {}),
-      token_expires_at: platform === 'youtube'
-        ? new Date(Date.now() + 3600 * 1000).toISOString()
-        : null,
-      status: 'active',
-      metadata,
-      last_validated_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id,platform,external_account_id' }).select().single();
+    const { data: savedAccounts, error: saveError } = await db.from('social_accounts').upsert(
+      accountsToUpsert.map((item) => ({
+        user_id: user.id,
+        platform,
+        external_account_id: item.externalAccountId,
+        account_name: item.accountName,
+        account_handle: item.accountHandle,
+        avatar_url: item.avatarUrl,
+        granted_scopes: item.grantedScopes,
+        encrypted_access_token: encryptToken(item.accessToken),
+        ...(item.refreshToken ? { encrypted_refresh_token: encryptToken(item.refreshToken) } : {}),
+        token_expires_at: platform === 'youtube'
+          ? new Date(Date.now() + 3600 * 1000).toISOString()
+          : null,
+        status: 'active',
+        metadata: item.metadata,
+        last_validated_at: nowIso,
+        updated_at: nowIso,
+      })),
+      { onConflict: 'user_id,platform,external_account_id' }
+    ).select();
 
-    if (saveError) {
+    if (saveError || !savedAccounts?.length) {
       console.error('Error saving account via token:', saveError);
-      return NextResponse.json({ error: 'Failed to save connected account: ' + saveError.message }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to save connected account: ' + (saveError?.message || 'Unknown error') }, { status: 500 });
     }
 
+    const primarySaved = savedAccounts[0];
     return NextResponse.json({
       success: true,
+      accountsConnected: savedAccounts.length,
       account: {
-        id: savedAccount.id,
-        platform: savedAccount.platform,
-        accountName: savedAccount.account_name,
-        accountHandle: savedAccount.account_handle,
-        avatarUrl: savedAccount.avatar_url,
-        status: savedAccount.status,
+        id: primarySaved.id,
+        platform: primarySaved.platform,
+        accountName: primarySaved.account_name,
+        accountHandle: primarySaved.account_handle,
+        avatarUrl: primarySaved.avatar_url,
+        status: primarySaved.status,
       },
     });
   } catch (err: any) {

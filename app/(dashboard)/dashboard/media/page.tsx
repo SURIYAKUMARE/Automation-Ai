@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Film, ImageIcon, Upload } from "lucide-react";
+import { Film, ImageIcon, Layers, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -30,6 +30,18 @@ export default function MediaLibrary() {
   const [busy, setBusy] = useState("");
   const [editing, setEditing] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  function toggleSelection(assetId: string) {
+    setSelectedIds((prev) => {
+      if (prev.includes(assetId)) return prev.filter((id) => id !== assetId);
+      if (prev.length >= 10) {
+        toast.info("Up to 10 photos can be combined in a multi-image carousel post.");
+        return prev;
+      }
+      return [...prev, assetId];
+    });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -97,15 +109,38 @@ export default function MediaLibrary() {
 
   return <div className="space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-4">
-      <div><h1 className="text-2xl font-semibold">Media library</h1><p className="mt-1 text-sm text-muted-foreground">Find and reuse photos and videos in your posts.</p></div>
-      <label className={"inline-flex cursor-pointer items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground " + (uploading ? "opacity-60" : "")}>
-        <Upload size={16} /> {uploading ? "Uploading…" : "Upload media"}
-        <input aria-label="Upload media" className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" multiple disabled={uploading} onChange={(event) => {
-          const files = Array.from(event.target.files ?? []);
-          event.target.value = "";
-          void upload(files);
-        }} />
-      </label>
+      <div>
+        <h1 className="text-2xl font-semibold flex items-center gap-2">
+          <span>Media library</span>
+          {!loading && total > 0 && (
+            <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono font-normal text-muted-foreground">
+              {total} {total === 1 ? "item" : "items"}
+            </span>
+          )}
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">Find and reuse photos and videos in your posts.</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        {selectedIds.length > 0 && (
+          <div className="flex items-center gap-2">
+            <Link
+              href={"/dashboard/create-post?media=" + selectedIds.join(",")}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              <Layers size={14} /> Create Carousel Post ({selectedIds.length})
+            </Link>
+            <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>Clear</Button>
+          </div>
+        )}
+        <label className={"inline-flex cursor-pointer items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground " + (uploading ? "opacity-60" : "")}>
+          <Upload size={16} /> {uploading ? "Uploading…" : "Upload media"}
+          <input aria-label="Upload media" className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" multiple disabled={uploading} onChange={(event) => {
+            const files = Array.from(event.target.files ?? []);
+            event.target.value = "";
+            void upload(files);
+          }} />
+        </label>
+      </div>
     </div>
     <form className="grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto]" onSubmit={(event) => {
       event.preventDefault();
@@ -130,10 +165,21 @@ export default function MediaLibrary() {
       !assets.length ? <p className="rounded-xl border bg-card p-8 text-sm text-muted-foreground">No media matches this view.</p> :
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">{assets.map((asset) => {
         const video = asset.mime_type.startsWith("video/");
-        return <li key={asset.id} className="min-w-0 overflow-hidden rounded-xl border bg-card">
+        const selectedIndex = selectedIds.indexOf(asset.id);
+        const isSelected = selectedIndex !== -1;
+        return <li key={asset.id} className={"min-w-0 overflow-hidden rounded-xl border bg-card transition " + (isSelected ? "ring-2 ring-primary border-primary" : "")}>
           <div className="relative grid aspect-video place-items-center bg-muted">
             {asset.previewUrl && <img src={asset.previewUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }} />}
             {video ? <Film className="relative size-6 text-white drop-shadow" aria-label="Video" /> : !asset.previewUrl && <ImageIcon className="size-6 text-muted-foreground" aria-hidden />}
+            {!video && (
+              <button
+                type="button"
+                onClick={() => toggleSelection(asset.id)}
+                className={"absolute top-2 left-2 rounded-md px-2 py-0.5 text-[11px] font-semibold shadow-sm cursor-pointer " + (isSelected ? "bg-primary text-primary-foreground" : "bg-black/60 text-white hover:bg-black/80")}
+              >
+                {isSelected ? `#${selectedIndex + 1} Selected` : "Select for carousel"}
+              </button>
+            )}
           </div>
           <div className="space-y-3 p-4">
             <div><p title={asset.file_name} className="truncate text-sm font-medium">{asset.file_name}</p>

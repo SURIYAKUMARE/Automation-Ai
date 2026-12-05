@@ -20,6 +20,9 @@ import {
   Globe,
   Bell,
   Eye,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
 } from "lucide-react";
 import { SocialPlatform } from "@/types";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -30,6 +33,7 @@ interface SocialMediaLivePreviewProps {
   hashtags?: string;
   title?: string;
   mediaUrl?: string | null;
+  mediaUrls?: string[];
   isVideo?: boolean;
   authorName?: string;
   authorHandle?: string;
@@ -70,11 +74,68 @@ export function SocialMediaLivePreview({
   hashtags = "",
   title = "",
   mediaUrl,
+  mediaUrls,
   isVideo = false,
   authorName = "SocialSync Creator",
   authorHandle = "socialsync_ai",
   authorAvatar,
 }: SocialMediaLivePreviewProps) {
+  const [slideIndex, setSlideIndex] = React.useState(0);
+
+  const gallery = React.useMemo(() => {
+    const clean = (mediaUrls || []).filter(Boolean);
+    if (clean.length > 0) return clean;
+    return mediaUrl ? [mediaUrl] : [];
+  }, [mediaUrls, mediaUrl]);
+
+  const safeIndex = gallery.length > 0 ? Math.min(slideIndex, gallery.length - 1) : 0;
+  const currentMediaUrl = gallery[safeIndex] || null;
+  const isMulti = !isVideo && gallery.length > 1;
+
+  const prevSlide = () => setSlideIndex((i) => (i <= 0 ? gallery.length - 1 : i - 1));
+  const nextSlide = () => setSlideIndex((i) => (i >= gallery.length - 1 ? 0 : i + 1));
+
+  const renderCarouselOverlay = () => {
+    if (!isMulti) return null;
+    return (
+      <>
+        <span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-mono text-white flex items-center gap-1">
+          <Layers className="h-2.5 w-2.5" />
+          {safeIndex + 1}/{gallery.length}
+        </span>
+        <button
+          type="button"
+          aria-label="Previous slide"
+          onClick={prevSlide}
+          className="absolute left-1.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-black/80 cursor-pointer"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          aria-label="Next slide"
+          onClick={nextSlide}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-black/80 cursor-pointer"
+        >
+          <ChevronRight className="h-3.5 w-3.5" />
+        </button>
+        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-black/45 px-2 py-1">
+          {gallery.map((_, idx) => (
+            <button
+              key={idx}
+              type="button"
+              aria-label={`Slide ${idx + 1}`}
+              onClick={() => setSlideIndex(idx)}
+              className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                idx === safeIndex ? "w-3 bg-white" : "w-1.5 bg-white/50"
+              }`}
+            />
+          ))}
+        </div>
+      </>
+    );
+  };
+
   const allHashtags = hashtags
     ? hashtags
         .split(/\s+/)
@@ -143,11 +204,11 @@ export function SocialMediaLivePreview({
           </div>
 
           {/* Attached Media */}
-          {mediaUrl && (
-            <div className="rounded-md border border-border overflow-hidden bg-muted/30">
+          {currentMediaUrl && (
+            <div className="relative rounded-md border border-border overflow-hidden bg-muted/30">
               {isVideo ? (
                 <div className="relative aspect-video flex items-center justify-center bg-black/80">
-                  <video src={mediaUrl} className="w-full h-full object-contain" />
+                  <video src={currentMediaUrl} className="w-full h-full object-contain" />
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="h-10 w-10 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white">
                       <Play className="h-5 w-5 fill-white ml-0.5" />
@@ -155,7 +216,10 @@ export function SocialMediaLivePreview({
                   </div>
                 </div>
               ) : (
-                <img src={mediaUrl} alt="LinkedIn post media" className="w-full max-h-72 object-contain" />
+                <>
+                  <img src={currentMediaUrl} alt={`LinkedIn slide ${safeIndex + 1}`} className="w-full max-h-72 object-contain" />
+                  {renderCarouselOverlay()}
+                </>
               )}
             </div>
           )}
@@ -212,11 +276,11 @@ export function SocialMediaLivePreview({
           </div>
 
           {/* Media Viewport */}
-          <div className="rounded-md border border-border overflow-hidden bg-black aspect-square flex items-center justify-center">
-            {mediaUrl ? (
+          <div className="relative rounded-md border border-border overflow-hidden bg-black aspect-square flex items-center justify-center">
+            {currentMediaUrl ? (
               isVideo ? (
                 <div className="relative w-full h-full flex items-center justify-center">
-                  <video src={mediaUrl} className="w-full h-full object-cover" />
+                  <video src={currentMediaUrl} className="w-full h-full object-cover" />
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="h-10 w-10 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center text-white">
                       <Play className="h-5 w-5 fill-white ml-0.5" />
@@ -224,7 +288,10 @@ export function SocialMediaLivePreview({
                   </div>
                 </div>
               ) : (
-                <img src={mediaUrl} alt="Instagram preview" className="w-full h-full object-cover" />
+                <>
+                  <img src={currentMediaUrl} alt={`Instagram slide ${safeIndex + 1}`} className="w-full h-full object-cover" />
+                  {renderCarouselOverlay()}
+                </>
               )
             ) : (
               <div className="text-muted-foreground text-[11px] font-mono flex flex-col items-center gap-1">
@@ -304,19 +371,32 @@ export function SocialMediaLivePreview({
           </div>
 
           {/* Media Attachment */}
-          {mediaUrl && (
-            <div className="rounded-md border border-border overflow-hidden bg-muted/20">
+          {currentMediaUrl && (
+            <div className="relative rounded-md border border-border overflow-hidden bg-muted/20">
               {isVideo ? (
                 <div className="relative aspect-video flex items-center justify-center bg-black">
-                  <video src={mediaUrl} className="w-full h-full object-contain" />
+                  <video src={currentMediaUrl} className="w-full h-full object-contain" />
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="h-10 w-10 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white">
                       <Play className="h-5 w-5 fill-white ml-0.5" />
                     </div>
                   </div>
                 </div>
+              ) : isMulti ? (
+                <div className="grid grid-cols-2 gap-0.5 bg-border">
+                  {gallery.slice(0, 4).map((src, idx) => (
+                    <div key={idx} className="relative aspect-square bg-black/5 overflow-hidden">
+                      <img src={src} alt={`Facebook photo ${idx + 1}`} className="w-full h-full object-cover" />
+                      {idx === 3 && gallery.length > 4 && (
+                        <div className="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-sm">
+                          +{gallery.length - 4}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               ) : (
-                <img src={mediaUrl} alt="Facebook attachment" className="w-full max-h-72 object-contain" />
+                <img src={currentMediaUrl} alt="Facebook attachment" className="w-full max-h-72 object-contain" />
               )}
             </div>
           )}
@@ -347,19 +427,20 @@ export function SocialMediaLivePreview({
         <div className="rounded-lg border border-border bg-background p-3.5 space-y-3 text-xs shadow-sm">
           {/* Video Player Frame */}
           <div className="relative rounded-md border border-border overflow-hidden bg-black aspect-video flex items-center justify-center">
-            {mediaUrl ? (
+            {currentMediaUrl ? (
               isVideo ? (
-                <video src={mediaUrl} controls className="w-full h-full object-contain" />
+                <video src={currentMediaUrl} controls className="w-full h-full object-contain" />
               ) : (
                 <div className="relative w-full h-full flex items-center justify-center">
-                  <img src={mediaUrl} alt="YouTube poster" className="w-full h-full object-contain opacity-80" />
+                  <img src={currentMediaUrl} alt="YouTube poster" className="w-full h-full object-contain opacity-80" />
+                  {isMulti && renderCarouselOverlay()}
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="h-12 w-12 rounded-full bg-red-600/90 flex items-center justify-center text-white shadow-lg">
                       <Play className="h-6 w-6 fill-white ml-0.5" />
                     </div>
                   </div>
                   <span className="absolute bottom-2 right-2 rounded bg-black/80 px-1 text-[10px] font-mono text-white">
-                    0:05
+                    {isMulti ? `0:${String(gallery.length * 4).padStart(2, "0")}` : "0:30"}
                   </span>
                 </div>
               )
@@ -448,11 +529,11 @@ export function SocialMediaLivePreview({
             <div className="flex justify-end">
               <div className="bg-[#d9fdd3] dark:bg-[#005c4b] text-[#111b21] dark:text-[#e9edef] rounded-lg p-2.5 shadow-xs max-w-[92%] space-y-2 border border-emerald-200/50 dark:border-emerald-800/40">
                 {/* Media preview */}
-                {mediaUrl && (
+                {currentMediaUrl && (
                   <div className="rounded-md overflow-hidden bg-black/10 aspect-video relative flex items-center justify-center">
                     {isVideo ? (
                       <div className="relative w-full h-full flex items-center justify-center">
-                        <video src={mediaUrl} className="w-full h-full object-cover" />
+                        <video src={currentMediaUrl} className="w-full h-full object-cover" />
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                           <div className="h-10 w-10 rounded-full bg-black/60 flex items-center justify-center text-white">
                             <Play className="h-5 w-5 fill-white ml-0.5" />
@@ -460,7 +541,10 @@ export function SocialMediaLivePreview({
                         </div>
                       </div>
                     ) : (
-                      <img src={mediaUrl} alt="WhatsApp attachment" className="w-full h-full object-cover" />
+                      <>
+                        <img src={currentMediaUrl} alt={`WhatsApp attachment ${safeIndex + 1}`} className="w-full h-full object-cover" />
+                        {renderCarouselOverlay()}
+                      </>
                     )}
                   </div>
                 )}

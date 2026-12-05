@@ -6,7 +6,7 @@ export interface OAuthUrlParams {
   state: string;
 }
 
-export interface OAuthTokenResult {
+export interface OAuthAccountOption {
   accessToken: string;
   refreshToken?: string;
   expiresInSeconds?: number;
@@ -18,11 +18,24 @@ export interface OAuthTokenResult {
   rawMetadata?: Record<string, any>;
 }
 
+export interface OAuthTokenResult extends OAuthAccountOption {
+  additionalAccounts?: OAuthAccountOption[];
+}
+
+export interface PublishMediaItem {
+  url: string;
+  type: 'image' | 'video';
+  mimeType?: string;
+  altText?: string;
+}
+
 export interface PublishRequest {
   text: string;
   title?: string;
   mediaUrl?: string;
   mediaType?: 'image' | 'video';
+  mediaMimeType?: string;
+  mediaItems?: PublishMediaItem[];
   tags?: string[];
   youtubePrivacy?: 'private' | 'unlisted' | 'public';
   altText?: string;
@@ -48,5 +61,5 @@ export interface PlatformAdapter {
   exchangeCodeForToken(code: string, redirectUri: string): Promise<OAuthTokenResult>;
   refreshAccessToken?(refreshToken: string, metadata?: Record<string, unknown>): Promise<{ accessToken: string; expiresInSeconds?: number; refreshToken?: string }>;
   publish(request: PublishRequest): Promise<PublishResult>;
-  validateToken(accessToken: string, accountId: string): Promise<boolean>;
+  validateToken(accessToken: string, accountId: string, metadata?: Record<string, any>): Promise<boolean>;
 }

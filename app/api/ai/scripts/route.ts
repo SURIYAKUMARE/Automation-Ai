@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { z } from "zod";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { generateStructuredJson } from "@/lib/ai/gemini";
+import { getSessionUser } from "@/lib/auth/session";
+import { parseHashtagList, RATHINAM_DEFAULT_AUTO_TAGS } from "@/lib/branding/rathinam";
 
 interface TrendingTopic {
   category: string;
@@ -97,37 +100,59 @@ export async function GET(req: NextRequest) {
   });
 }
 
+const ScriptRequestSchema = z.object({
+  topic: z.string().trim().min(1).max(400).default("Autonomous AI Agent Workflows"),
+  platform: z.enum(["youtube", "instagram"]).default("youtube"),
+  tone: z.string().trim().max(40).default("Professional"),
+  language: z.enum(["English", "Tamil", "Tanglish"]).default("English"),
+  apiKey: z.string().trim().max(256).optional().default(""),
+  includeCampusHashtags: z.boolean().default(false),
+});
+
+const GeneratedScriptSchema = z.object({
+  title: z.string().trim().min(1),
+  platform: z.enum(["youtube", "instagram"]),
+  hooks: z.array(z.object({
+    text: z.string().trim().min(1),
+    formula: z.string().trim().min(1),
+    score: z.number().min(0).max(100),
+  })).min(1),
+  script_beats: z.array(z.object({
+    timecode: z.string().trim().min(1),
+    visual: z.string().trim().min(1),
+    spoken: z.string().trim().min(1),
+  })).min(1),
+  caption: z.string().trim().min(1),
+  hashtags: z.array(z.string().trim()).default([]),
+  estimated_runtime: z.string().trim().min(1),
+});
+
 export async function POST(req: NextRequest) {
   const user = await getSessionUser(req);
   if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
-  const body = await req.json().catch(() => ({}));
-  const {
-    topic = "Autonomous AI Agent Workflows",
-    platform = "youtube",
-    tone = "Professional",
-    language = "English",
-    apiKey = "",
-  } = body;
+  const rawBody = await req.json().catch(() => null);
+  const parsedRequest = ScriptRequestSchema.safeParse(rawBody ?? {});
+  if (!parsedRequest.success) {
+    return NextResponse.json({ error: "Enter a valid script topic and platform." }, { status: 400 });
+  }
+  const { topic, platform, tone, language, apiKey, includeCampusHashtags } = parsedRequest.data;
+  const finalizeScript = <T extends { hashtags?: string[] }>(item: T): T => {
+    if (!includeCampusHashtags && !/rathinam/i.test(topic)) return item;
+    return {
+      ...item,
+      hashtags: parseHashtagList([
+        ...RATHINAM_DEFAULT_AUTO_TAGS,
+        ...(item.hashtags || []),
+      ]).slice(0, 30),
+    };
+  };
 
-  const resolvedApiKey =
-    apiKey?.trim() ||
-    process.env.GEMINI_API_KEY ||
-    process.env.TRENDING_SEARCH_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    "";
-
-  // Try generating with Google Gemini if available
-  if (resolvedApiKey && !resolvedApiKey.startsWith("sk-")) {
-    try {
-      const genAI = new GoogleGenerativeAI(resolvedApiKey);
-      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash-lite" });
-
-      const prompt = `You are a viral video scriptwriter trained on the official yt-script (21 hook formulas, retention beats) and ig-reel (26 hook formulas, blunt on-screen text) skills.
+  const prompt = `You are a viral video scriptwriter trained on the official yt-script (21 hook formulas, retention beats) and ig-reel (26 hook formulas, blunt on-screen text) skills.
 Topic: "${topic}"
 Platform: "${platform}" (youtube = YouTube Video/Short, instagram = Instagram Reel)
 Tone: "${tone}"
-Language: "${language}"
+Language: "${language}" (Tamil uses Tamil script, Tanglish uses Romanized Tamil)
 
 Hook Rules:
 - YouTube (yt-script): First 15 seconds confirm click, raise unclosed question, prove payoff. Provide 2 hook options with score (0-100) using formulas like "The Statistic", "The Mistake", "Someone Else's Result", "Contrarian Flip", or "The Stake".
@@ -154,17 +179,53 @@ Return strictly valid JSON:
   "estimated_runtime": "string"
 }`;
 
-      const result = await model.generateContent({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json" },
-      });
-
-      const responseText = result.response.text();
-      const parsed = JSON.parse(responseText);
-      return NextResponse.json({ success: true, script: parsed });
+  const cleanUserKey = apiKey?.trim();
+  if (cleanUserKey) {
+    try {
+      if (cleanUserKey.startsWith("sk-")) {
+        const res = await fetch(process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + cleanUserKey, "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(15_000),
+          body: JSON.stringify({
+            model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+            response_format: { type: "json_object" },
+            messages: [{ role: "user", content: prompt }],
+          }),
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          const text = (payload.choices?.[0]?.message?.content || "{}").replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+          const script = finalizeScript(GeneratedScriptSchema.parse(JSON.parse(text)));
+          return NextResponse.json({ success: true, script, source: "OpenAI (custom key)" });
+        }
+      } else {
+        const genAI = new GoogleGenerativeAI(cleanUserKey);
+        for (const modelName of ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash"]) {
+          try {
+            const model = genAI.getGenerativeModel({ model: modelName });
+            const result = await model.generateContent({
+              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: "application/json" },
+            });
+            const text = result.response.text().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+            const script = finalizeScript(GeneratedScriptSchema.parse(JSON.parse(text)));
+            return NextResponse.json({ success: true, script, source: "Gemini (custom key)" });
+          } catch {
+            // Try next model
+          }
+        }
+      }
     } catch {
-      // Fall through to deterministic high-retention generator
+      // Fall through to workspace keys or deterministic template
     }
+  }
+
+  try {
+    const { data: script, source } = await generateStructuredJson(prompt, (raw) => GeneratedScriptSchema.parse(raw));
+    return NextResponse.json({ success: true, script: finalizeScript(script), source });
+  } catch {
+    // Fall through to deterministic high-retention generator when AI providers are unavailable
   }
 
   // Deterministic viral script generator based on yt-script & ig-reel formulas
@@ -249,5 +310,5 @@ Return strictly valid JSON:
         estimated_runtime: "30 seconds (at 150 wpm)",
       };
 
-  return NextResponse.json({ success: true, script });
+  return NextResponse.json({ success: true, script: finalizeScript(script) });
 }

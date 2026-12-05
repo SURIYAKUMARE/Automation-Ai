@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getSessionUser } from '@/lib/auth/session';
 import { postIdSchema } from '@/lib/publishing/campaign';
+import { supportsMultiMediaColumn } from '@/lib/publishing/campaign-media';
 
 export async function GET(req: NextRequest) {
   try {
@@ -48,9 +49,35 @@ export async function GET(req: NextRequest) {
 
     if (error) return NextResponse.json({ error: 'Could not load posts' }, { status: 503 });
 
+    let enrichedPosts = posts || [];
+    if (enrichedPosts.length > 0) {
+      const hasCol = await supportsMultiMediaColumn(supabase);
+      if (!hasCol) {
+        const ids = enrichedPosts.map((p: { id: string }) => p.id);
+        const { data: manifests } = await supabase
+          .from('audit_logs')
+          .select('entity_id, details')
+          .eq('user_id', userId)
+          .eq('action', 'campaign_media_manifest')
+          .eq('entity_type', 'post')
+          .in('entity_id', ids);
+        const map = new Map<string, string[]>();
+        for (const row of manifests || []) {
+          const arr = (row.details as { media_asset_ids?: unknown } | null)?.media_asset_ids;
+          if (row.entity_id && Array.isArray(arr) && !map.has(row.entity_id)) {
+            map.set(row.entity_id, arr.filter((v): v is string => typeof v === 'string'));
+          }
+        }
+        enrichedPosts = enrichedPosts.map((p: { id: string; media_asset_id?: string | null }) => ({
+          ...p,
+          media_asset_ids: map.get(p.id) || (p.media_asset_id ? [p.media_asset_id] : []),
+        }));
+      }
+    }
+
     return NextResponse.json({
       success: true,
-      posts,
+      posts: enrichedPosts,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message, posts: [] }, { status: 500 });

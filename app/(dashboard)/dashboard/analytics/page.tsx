@@ -52,6 +52,8 @@ export default function AnalyticsPage() {
   const [posts, setPosts] = useState<Row[]>([]);
   const [overview, setOverview] = useState<Overview>();
   const [rowsPending, setRowsPending] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [error, setError] = useState("");
   const [audience, setAudience] = useState<Audience[]>([]);
 
@@ -66,30 +68,37 @@ export default function AnalyticsPage() {
         if (!controller.signal.aborted) setError("Could not load the publishing summary.");
       });
     return () => controller.abort();
-  }, [days]);
+  }, [days, refreshTick]);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/analytics/posts", { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        setPosts((await response.json()).posts);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError("Could not load provider metrics.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setRowsPending(false);
-      });
-
-    fetch("/api/analytics/accounts", { signal: controller.signal })
-      .then(async (response) => {
-        if (response.ok) setAudience((await response.json()).accounts);
-      })
-      .catch(() => {});
+    const force = refreshTick > 0;
+    const qs = force ? "?refresh=1" : "";
+    if (force) setRefreshing(true);
+    setError("");
+    Promise.all([
+      fetch("/api/analytics/posts" + qs, { signal: controller.signal })
+        .then(async (response) => {
+          if (!response.ok) throw new Error();
+          setPosts((await response.json()).posts);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setError("Could not load provider metrics.");
+        }),
+      fetch("/api/analytics/accounts" + qs, { signal: controller.signal })
+        .then(async (response) => {
+          if (response.ok) setAudience((await response.json()).accounts);
+        })
+        .catch(() => {}),
+    ]).finally(() => {
+      if (!controller.signal.aborted) {
+        setRowsPending(false);
+        setRefreshing(false);
+      }
+    });
 
     return () => controller.abort();
-  }, []);
+  }, [refreshTick]);
 
   const completed = overview ? (overview.totalPosts ?? 0) + (overview.failedPosts ?? 0) : 0;
   const publishedRate = overview && completed ? ((100 * overview.totalPosts) / completed).toFixed(1) + "%" : "—";
@@ -135,6 +144,17 @@ export default function AnalyticsPage() {
             </select>
           </label>
 
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setRefreshTick((tick) => tick + 1)}
+            disabled={refreshing || rowsPending}
+            className="h-8 text-xs gap-1.5 rounded-xl border-border/80"
+          >
+            <RefreshCw size={13} className={cn(refreshing && "animate-spin")} />
+            <span>{refreshing ? "Syncing..." : "Sync Metrics"}</span>
+          </Button>
+
           <Button asChild size="sm" variant="outline" className="h-8 text-xs gap-1.5 rounded-xl border-border/80">
             <a href="/api/analytics/export" download>
               <Download size={13} />
@@ -171,6 +191,47 @@ export default function AnalyticsPage() {
           );
         })}
       </div>
+
+      {/* Channel Delivery Breakdown */}
+      {posts.length > 0 && (
+        <Card className="rounded-2xl border-border/70 bg-card shadow-xs p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              Channel Delivery Breakdown
+            </h2>
+            <span className="text-[11px] font-mono text-muted-foreground">
+              Last {posts.length} synced targets
+            </span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(["instagram", "facebook", "linkedin", "youtube"] as SocialPlatform[]).map((platform) => {
+              const items = posts.filter((row) => row.platform === platform);
+              const okCount = items.filter((row) => row.status === "published").length;
+              const failCount = items.filter((row) => row.status.includes("fail") || row.status === "reauthorization_required").length;
+              const pct = items.length ? Math.round((okCount / items.length) * 100) : 0;
+              return (
+                <div key={platform} className="rounded-xl border border-border/60 bg-background/60 p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold capitalize">
+                      <PlatformIcon platform={platform} className="h-3.5 w-3.5" />
+                      {platform}
+                    </span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {items.length ? `${okCount}/${items.length} ok` : "No targets"}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                    <div
+                      className={cn("h-full rounded-full transition-all", failCount > okCount ? "bg-rose-500" : "bg-emerald-500")}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
       {/* Platform Delivery Outcomes Table */}
       <Card className="rounded-2xl border-border/70 bg-card shadow-xs overflow-hidden">

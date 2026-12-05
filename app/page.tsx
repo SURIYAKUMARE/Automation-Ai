@@ -30,31 +30,32 @@ import { cn } from "@/lib/utils";
 
 export default function LandingPage() {
   const { theme, setTheme } = useTheme();
-  const [activeTab, setActiveTab] = React.useState<"instagram" | "linkedin" | "youtube" | "facebook">("instagram");
+  const [activeTab, setActiveTab] = React.useState<"instagram" | "linkedin" | "youtube" | "facebook" | "whatsapp">("instagram");
   const [copied, setCopied] = React.useState(false);
 
   const platforms = [
-    { id: "instagram", name: "Instagram", type: "Reels & Carousel", api: "Meta Graph API v21.0" },
-    { id: "linkedin", name: "LinkedIn", type: "Posts & Native Video", api: "LinkedIn REST API" },
+    { id: "instagram", name: "Instagram", type: "Reels & Carousel", api: "Meta Graph API v23.0" },
+    { id: "linkedin", name: "LinkedIn", type: "Posts, Carousels & Video", api: "LinkedIn REST API" },
     { id: "youtube", name: "YouTube", type: "1080p Video & Shorts", api: "Google YouTube Data v3" },
-    { id: "facebook", name: "Facebook", type: "Pages & Reels", api: "Meta Graph API v21.0" },
+    { id: "facebook", name: "Facebook", type: "Pages, Albums & Reels", api: "Meta Graph API v23.0" },
+    { id: "whatsapp", name: "WhatsApp", type: "Direct Chats & Media", api: "OpenWA REST Gateway" },
   ] as const;
 
   const features = [
     {
       icon: Sparkles,
       title: "Context-Aware Gemini Engine",
-      desc: "Fast multimodal analysis for images and video frames. Extracts legible OCR text and writes tailored hooks, bodies, and hashtags for each platform.",
+      desc: "Fast multimodal analysis for single images, multi-photo carousels, and video frames. Extracts legible OCR text and writes tailored hooks, bodies, and hashtags.",
     },
     {
       icon: Share2,
-      title: "Direct Official OAuth Adapters",
-      desc: "Built on official Meta, LinkedIn, and YouTube APIs with token refresh and error recovery. No fragile web scraping or emulators.",
+      title: "Direct Official OAuth & OpenWA",
+      desc: "Built on official Meta v23.0, LinkedIn, and YouTube OAuth adapters with token refresh, plus WhatsApp media & text delivery via OpenWA.",
     },
     {
       icon: Video,
-      title: "Built-In FFmpeg & Auto-Sizing",
-      desc: "Automatically formats photos to standard 1080p Instagram ratios and encodes single images into 30-second 1080p MP4 videos for YouTube.",
+      title: "Built-In FFmpeg & Carousels",
+      desc: "Automatically formats photos for Instagram carousels and encodes 1-10 images into 1080p MP4 slideshow videos for YouTube.",
     },
     {
       icon: Clock,
@@ -77,14 +78,14 @@ export default function LandingPage() {
     instagram: {
       account: "SocialSync Creator",
       handle: "@socialsync_ai",
-      title: "Instagram Reel",
-      caption: "Stop spending 3 hours adapting content for 4 different platforms.\n\nSocialSync analyzes your visual asset, drafts platform-native copy, and syndicates everywhere in seconds.\n\n#buildinpublic #automation #socialmedia #creators",
+      title: "Instagram Reel & Carousel",
+      caption: "Stop spending 3 hours adapting content for 5 different channels.\n\nSocialSync analyzes your photos or carousel slides, drafts platform-native copy, and syndicates everywhere in seconds.\n\n#buildinpublic #automation #socialmedia #creators",
       engagement: "1,420 likes • 84 comments",
     },
     linkedin: {
       account: "SocialSync",
       handle: "socialsync.ai • 14,200 followers",
-      title: "LinkedIn Thought Leadership",
+      title: "LinkedIn Multi-Image & Video Post",
       caption: "Growth teams lose over 15 hours every week manually copy-pasting the same assets across isolated dashboard silos.\n\nWith autonomous multi-platform orchestration and direct OAuth adapters, cross-posting is now instantaneous and error-free.\n\nHow is your team streamlining distribution this quarter?",
       engagement: "389 reactions • 42 comments",
     },
@@ -98,9 +99,16 @@ export default function LandingPage() {
     facebook: {
       account: "SocialSync Community",
       handle: "Software & Technology Page",
-      title: "Facebook Page Update",
-      caption: "How much time does your team spend managing social publishing every week?\n\nHere is how SocialSync publishes to Instagram Reels, LinkedIn, YouTube, and Facebook simultaneously without duplicate work.",
+      title: "Facebook Page Photo & Reel Update",
+      caption: "How much time does your team spend managing social publishing every week?\n\nHere is how SocialSync publishes carousels and reels to Instagram, LinkedIn, YouTube, and Facebook simultaneously without duplicate work.",
       engagement: "512 shares • 98 comments",
+    },
+    whatsapp: {
+      account: "SocialSync Broadcast",
+      handle: "OpenWA Connected Session",
+      title: "WhatsApp Media & Update Dispatch",
+      caption: "*New Release Live*\n\nOur multi-photo carousel and FFmpeg video workflow is live! Reply here if you would like early access to this week's template pack.",
+      engagement: "98% read rate • Instant delivery",
     },
   };
 
@@ -159,7 +167,7 @@ export default function LandingPage() {
       <section className="px-4 pt-16 pb-16 sm:pt-24 sm:pb-24 max-w-5xl mx-auto text-center space-y-6">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-3 py-1 text-xs text-muted-foreground">
           <span className="size-1.5 rounded-full bg-emerald-500" />
-          <span>Official Meta, LinkedIn &amp; YouTube APIs</span>
+          <span>Official Meta, LinkedIn, YouTube &amp; WhatsApp Workflows · Ready for #RathinamTechnicalCampus</span>
         </div>
 
         <h1 className="text-4xl sm:text-6xl font-bold tracking-tight text-foreground leading-[1.1] max-w-3xl mx-auto">
@@ -170,7 +178,7 @@ export default function LandingPage() {
         </h1>
 
         <p className="max-w-2xl mx-auto text-sm sm:text-base text-muted-foreground leading-relaxed">
-          The unified publishing engine for modern creators and teams. Upload your photos or videos, let AI tailor native captions and titles, and publish simultaneously to Instagram, Facebook, LinkedIn, and YouTube.
+          The unified publishing engine for modern creators and teams. Upload multi-photo carousels or videos, let AI tailor native captions and titles, and publish simultaneously to Instagram, Facebook, LinkedIn, YouTube, and WhatsApp.
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -347,14 +355,14 @@ export default function LandingPage() {
               <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400">01</span>
               <h3 className="text-sm font-semibold text-foreground">Attach Media</h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Upload image carousels or HD MP4 video. Our direct storage pipeline handles up to 150MB seamlessly.
+                Upload 1-10 photo carousels or HD MP4 video. Our direct storage pipeline handles up to 150MB seamlessly.
               </p>
             </div>
             <div className="p-5 rounded-xl border border-border bg-card space-y-2">
               <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400">02</span>
               <h3 className="text-sm font-semibold text-foreground">AI Adapts Channels</h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Gemini identifies visual subjects and drafts tailored titles, hooks, and hashtags for Instagram, LinkedIn, and YouTube.
+                Gemini identifies visual subjects across slides and drafts tailored titles, hooks, and hashtags for every platform.
               </p>
             </div>
             <div className="p-5 rounded-xl border border-border bg-card space-y-2">

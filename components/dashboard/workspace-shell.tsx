@@ -1,12 +1,27 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Sidebar } from "./sidebar";
 import { Header } from "./header";
 
 export function WorkspaceShell({ user, children }: { user: { name: string; email: string }; children: React.ReactNode }) {
   const mobileMenu = useRef<HTMLDialogElement>(null);
-  return <div className="min-h-screen bg-background text-foreground lg:flex">
+
+  useEffect(() => {
+    let active = true;
+    const triggerDue = () => {
+      if (!active || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+      fetch("/api/scheduler/run-due", { method: "POST" }).catch(() => {});
+    };
+    triggerDue();
+    const timer = window.setInterval(triggerDue, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return <div className="min-h-screen bg-background workspace-ambient text-foreground lg:flex">
     <aside className="sticky top-0 hidden h-dvh shrink-0 lg:block"><Sidebar /></aside>
     <dialog ref={mobileMenu} aria-label="Workspace navigation" className="fixed bottom-0 left-0 top-0 m-0 h-dvh max-h-none w-[280px] max-w-[85vw] bg-transparent p-0 backdrop:bg-black/55 lg:hidden"
       onClick={(event) => { if (event.target === event.currentTarget) mobileMenu.current?.close(); }}>

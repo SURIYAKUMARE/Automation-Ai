@@ -16,13 +16,45 @@ export async function POST(req: NextRequest) {
   const { data: post } = await db.from('posts').select('id, status, user_id').eq('id', input.data).eq('user_id', user.id).maybeSingle();
   if (!post) return NextResponse.json({ error: 'Post not found' }, { status: 404 });
 
-  // If already approved or publishing, trigger direct execution without resetting job
-  if (post.status === 'approved' || post.status === 'publishing') {
+  if (post.status === 'publishing' || post.status === 'failed') {
+    const requeued = await db.rpc('requeue_stale_campaign_job', {
+      owner_id: user.id,
+      campaign_id: input.data,
+    });
+    // Fallback for unmigrated databases where requeue_stale_campaign_job does not yet exist
+    if (requeued.error && ['42883', 'PGRST202'].includes(requeued.error.code || '')) {
+      const staleCutoff = new Date(Date.now() - 60_000).toISOString();
+      await db.from('publishing_jobs')
+        .update({ status: 'queued', locked_at: null, run_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+        .eq('post_id', input.data)
+        .eq('user_id', user.id)
+        .in('status', ['queued', 'running', 'failed']);
+      await db.from('post_targets')
+        .update({ status: 'approved', updated_at: new Date().toISOString() })
+        .eq('post_id', input.data)
+        .in('status', ['publishing', 'failed'])
+        .lt('updated_at', staleCutoff);
+      await db.from('posts')
+        .update({ status: 'approved', updated_at: new Date().toISOString() })
+        .eq('id', input.data)
+        .eq('user_id', user.id)
+        .in('status', ['publishing', 'failed']);
+    }
     await dispatchCampaign(db, user.id, input.data);
-    return NextResponse.json({ success: true, post });
+  } else if (post.status === 'approved') {
+    await dispatchCampaign(db, user.id, input.data);
+  } else {
+    const res = await manageCampaign(user.id, input.data, 'queue', new Date().toISOString());
+    if (!res.ok) return res;
+    await dispatchCampaign(db, user.id, input.data);
   }
 
-  const res = await manageCampaign(user.id, input.data, 'queue', new Date().toISOString());
-  if (res.ok) await dispatchCampaign(db, user.id, input.data);
-  return res;
+  const { data: refreshed } = await db
+    .from('posts')
+    .select('*, post_variants(*), post_targets(*)')
+    .eq('id', input.data)
+    .eq('user_id', user.id)
+    .maybeSingle();
+
+  return NextResponse.json({ success: true, post: refreshed || post });
 }

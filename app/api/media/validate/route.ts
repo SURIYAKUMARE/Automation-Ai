@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUser } from '@/lib/auth/session';
 
 interface ValidationRequest {
   fileName?: string;
@@ -6,22 +7,36 @@ interface ValidationRequest {
   sizeBytes: number;
   width?: number;
   height?: number;
+  itemCount?: number;
   platforms?: string[];
 }
 
 export async function POST(req: NextRequest) {
+  const user = await getSessionUser(req);
+  if (!user) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
+
   try {
-    const body: ValidationRequest = await req.json();
-    const { mimeType, sizeBytes, width, height, platforms = ['instagram', 'facebook', 'linkedin'] } = body;
+    const body = (await req.json().catch(() => null)) as ValidationRequest | null;
+    if (!body || typeof body.mimeType !== 'string' || typeof body.sizeBytes !== 'number' || !Number.isFinite(body.sizeBytes) || body.sizeBytes <= 0) {
+      return NextResponse.json({ success: false, error: 'Provide valid mimeType and positive sizeBytes' }, { status: 400 });
+    }
+    const { mimeType, sizeBytes, width, height, itemCount = 1, platforms = ['instagram', 'facebook', 'linkedin'] } = body;
 
     const errors: string[] = [];
     const warnings: string[] = [];
 
     const isVideo = mimeType.startsWith('video/');
-    const isImage = mimeType.startsWith('image/');
+    const isImage = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mimeType.toLowerCase());
 
     if (!isImage && !isVideo) {
-      errors.push(`Unsupported MIME type: ${mimeType}. Supported types: image/jpeg, image/png, video/mp4, video/quicktime.`);
+      errors.push(`Unsupported MIME type: ${mimeType}. Supported types: image/jpeg, image/png, image/webp, video/mp4, video/quicktime.`);
+    }
+
+    if (itemCount > 10) {
+      errors.push('Carousels support up to 10 photos per post.');
+    }
+    if (isVideo && itemCount > 1) {
+      errors.push('Videos cannot be combined inside a multi-photo carousel.');
     }
 
     // Platform specific validations
@@ -31,10 +46,13 @@ export async function POST(req: NextRequest) {
           if (sizeBytes > 8 * 1024 * 1024) {
             errors.push('Instagram image exceeds 8MB limit.');
           }
+          if (mimeType.toLowerCase() !== 'image/jpeg' && mimeType.toLowerCase() !== 'image/jpg') {
+            warnings.push('Non-JPEG photos will be normalized to JPEG automatically before publishing to Instagram.');
+          }
           if (width && height) {
             const ratio = width / height;
             if (ratio < 0.79 || ratio > 1.92) {
-              warnings.push(`Instagram aspect ratio (${ratio.toFixed(2)}) is outside recommended 4:5 (0.8) to 1.91:1 range.`);
+              warnings.push(`Instagram aspect ratio (${ratio.toFixed(2)}) will be padded into the 4:5 (0.8) to 1.91:1 range before publishing.`);
             }
           }
         } else if (isVideo) {
@@ -64,7 +82,7 @@ export async function POST(req: NextRequest) {
 
       if (platform === 'youtube') {
         if (!isVideo) {
-          errors.push('YouTube requires video format (MP4/MOV). Images are not supported.');
+          errors.push('YouTube requires video format (MP4/MOV). Convert photos into a slideshow video first.');
         }
       }
     }
@@ -80,9 +98,10 @@ export async function POST(req: NextRequest) {
         aspectRatio: width && height ? `${(width / height).toFixed(2)} (${width}x${height})` : 'unknown',
       },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to validate media';
     return NextResponse.json(
-      { success: false, error: err.message || 'Failed to validate media' },
+      { success: false, error: message },
       { status: 400 }
     );
   }

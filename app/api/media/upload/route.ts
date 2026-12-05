@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
     const path = user.id + '/' + randomUUID() + '.' + mediaExtensions[fileType];
     const thumbnailPath = path + '.thumb.jpg';
     const store = db.storage.from('media-assets');
-    const { error: uploadError } = await store.upload(path, bytes, { contentType: file.type });
+    const { error: uploadError } = await store.upload(path, bytes, { contentType: fileType });
     if (uploadError) return NextResponse.json({ error: 'Could not store the uploaded file' }, { status: 502 });
     let hasThumbnail = false;
     if (media.thumbnail && Buffer.isBuffer(media.thumbnail) && media.thumbnail.length > 0) {

@@ -17,7 +17,7 @@ const credentials: Record<SocialPlatform, readonly (string | undefined)[]> = {
   get youtube() { const config = getYouTubeOAuthConfig(); return [config?.clientId, config?.clientSecret]; },
 };
 
-function providerConfigured(platform: SocialPlatform) {
+export function providerConfigured(platform: SocialPlatform) {
   return credentials[platform].every((value) => value?.trim() && !/(?:placeholder|your[-_]|mock[-_]|example)/i.test(value));
 }
 
@@ -79,24 +79,41 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
     }, { onConflict: 'id', ignoreDuplicates: true });
     if (profileError) throw profileError;
 
-    const { error } = await db.from('social_accounts').upsert({
-      user_id: user.id,
-      platform,
-      external_account_id: token.externalAccountId,
-      account_name: token.accountName,
-      account_handle: token.accountHandle ?? null,
-      avatar_url: token.avatarUrl ?? null,
-      granted_scopes: token.grantedScopes,
-      encrypted_access_token: encryptToken(token.accessToken),
-      ...(token.refreshToken ? { encrypted_refresh_token: encryptToken(token.refreshToken) } : {}),
-      token_expires_at: token.expiresInSeconds ? new Date(Date.now() + token.expiresInSeconds * 1000).toISOString() : null,
-      status: 'active',
-      metadata: token.rawMetadata ?? {},
-      last_validated_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id,platform,external_account_id' });
+    const accountsToSave = [
+      token,
+      ...(token.additionalAccounts || []).map((extra) => ({
+        accessToken: extra.accessToken,
+        refreshToken: extra.refreshToken ?? token.refreshToken,
+        expiresInSeconds: extra.expiresInSeconds ?? token.expiresInSeconds,
+        externalAccountId: extra.externalAccountId,
+        accountName: extra.accountName,
+        accountHandle: extra.accountHandle,
+        avatarUrl: extra.avatarUrl,
+        grantedScopes: extra.grantedScopes ?? token.grantedScopes,
+        rawMetadata: extra.rawMetadata,
+      })),
+    ];
 
-    if (error) throw error;
+    const nowIso = new Date().toISOString();
+    for (const item of accountsToSave) {
+      const { error } = await db.from('social_accounts').upsert({
+        user_id: user.id,
+        platform,
+        external_account_id: item.externalAccountId,
+        account_name: item.accountName,
+        account_handle: item.accountHandle ?? null,
+        avatar_url: item.avatarUrl ?? null,
+        granted_scopes: item.grantedScopes,
+        encrypted_access_token: encryptToken(item.accessToken),
+        ...(item.refreshToken ? { encrypted_refresh_token: encryptToken(item.refreshToken) } : {}),
+        token_expires_at: item.expiresInSeconds ? new Date(Date.now() + item.expiresInSeconds * 1000).toISOString() : null,
+        status: 'active',
+        metadata: item.rawMetadata ?? {},
+        last_validated_at: nowIso,
+        updated_at: nowIso,
+      }, { onConflict: 'user_id,platform,external_account_id' });
+      if (error) throw error;
+    }
 
     url.searchParams.set('connected', platform);
   } catch {

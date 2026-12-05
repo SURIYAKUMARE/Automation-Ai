@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getSessionUser } from '@/lib/auth/session';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { captionSchema, platformSchema, postIdSchema } from '@/lib/publishing/campaign';
+import { saveMultiMediaFallback, supportsMultiMediaColumn } from '@/lib/publishing/campaign-media';
 import { captionLimits, mediaCompatibilityError } from '@/lib/publishing/compatibility';
 import { dispatchCampaign } from '@/lib/publishing/engine';
 
@@ -12,12 +13,14 @@ export const maxDuration = 60;
 const CreatePost = z.object({
   requestId: postIdSchema.nullable().optional(),
   mediaAssetId: postIdSchema.nullable().optional(),
+  mediaAssetIds: z.array(postIdSchema).max(10).nullable().optional(),
   mediaUrl: z.string().nullable().optional(),
   title: z.string().trim().max(200).optional(),
   rawPrompt: z.string().trim().max(4000).optional(),
   draft: z.boolean().default(false),
   replaceDraft: z.boolean().default(false),
   queueNext: z.boolean().default(false),
+  async: z.boolean().default(false),
   publishingMode: z.enum(['automatic', 'manual_approval']).default('manual_approval'),
   scheduledFor: z.string().datetime({ offset: true }).nullable().optional(),
   recurrences: z.array(z.string().datetime({ offset: true })).max(7).default([]),
@@ -25,7 +28,7 @@ const CreatePost = z.object({
   accountIds: z.array(postIdSchema).max(20).nullable().optional(),
   variants: z.array(z.object({
     platform: platformSchema,
-    caption: z.string().max(5000).default(''),
+    caption: z.string().max(10000).default(''),
     title: z.string().trim().max(200).optional(),
     hashtags: z.array(z.string().trim().min(1).max(100)).max(30).default([]),
     keywords: z.array(z.string().trim().min(1).max(100)).max(15).default([]),
@@ -56,11 +59,15 @@ export async function POST(req: NextRequest) {
     callToAction: v.callToAction || v.call_to_action,
   }));
   const isDraft = rawPayload.draft === true || rawPayload.status === 'draft';
+  const rawAssetIds = Array.isArray(rawPayload.mediaAssetIds)
+    ? rawPayload.mediaAssetIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
+    : undefined;
   const normalized = {
     ...rawPayload,
     draft: isDraft,
     variants: rawVariants,
-    mediaAssetId: rawPayload.mediaAssetId || undefined,
+    mediaAssetIds: rawAssetIds && rawAssetIds.length ? rawAssetIds : undefined,
+    mediaAssetId: (rawAssetIds && rawAssetIds[0]) || rawPayload.mediaAssetId || undefined,
     accountIds: Array.isArray(rawPayload.accountIds) && rawPayload.accountIds.length ? rawPayload.accountIds : undefined,
     scheduledFor: rawPayload.scheduledFor || undefined,
   };
@@ -101,19 +108,43 @@ export async function POST(req: NextRequest) {
       }
       if (!existing.data && post.replaceDraft) return NextResponse.json({ error: 'Draft unavailable' }, { status: 404 });
     }
-    let media: { mime_type: string; width?: number; height?: number; duration_seconds?: number; video_codec?: string } | undefined;
-    if (post.mediaAssetId) {
-      const { data, error } = await db.from('media_assets').select('mime_type,width,height,duration_seconds,video_codec')
-        .eq('id', post.mediaAssetId).eq('user_id', user.id).maybeSingle();
+    const resolvedAssetIds = post.mediaAssetIds?.length
+      ? post.mediaAssetIds
+      : post.mediaAssetId
+        ? [post.mediaAssetId]
+        : [];
+    const primaryAssetId = resolvedAssetIds[0] ?? post.mediaAssetId ?? undefined;
+
+    type MediaCompatRow = {
+      id: string;
+      mime_type: string;
+      media_type?: 'image' | 'video';
+      width?: number;
+      height?: number;
+      duration_seconds?: number;
+      video_codec?: string;
+    };
+    let orderedMedia: MediaCompatRow[] = [];
+    if (resolvedAssetIds.length > 0) {
+      const { data, error } = await db.from('media_assets')
+        .select('id,mime_type,media_type,width,height,duration_seconds,video_codec')
+        .in('id', resolvedAssetIds)
+        .eq('user_id', user.id);
       if (error) throw error;
-      if (!data) return NextResponse.json({ error: 'Uploaded media is unavailable' }, { status: 404 });
-      media = data;
+      const byId = new Map(((data || []) as MediaCompatRow[]).map((item) => [item.id, item]));
+      orderedMedia = resolvedAssetIds
+        .map((assetId) => byId.get(assetId))
+        .filter((item): item is MediaCompatRow => Boolean(item));
+      if (orderedMedia.length !== resolvedAssetIds.length) {
+        return NextResponse.json({ error: 'Uploaded media is unavailable' }, { status: 404 });
+      }
     }
 
     if (!post.draft) {
+      const compatInput = orderedMedia.length > 1 ? orderedMedia : orderedMedia[0];
       for (const variant of post.variants) {
         if (!variant.caption) return NextResponse.json({ error: 'Add a caption for ' + variant.platform }, { status: 400 });
-        const compatibility = mediaCompatibilityError(variant.platform, media);
+        const compatibility = mediaCompatibilityError(variant.platform, compatInput);
         if (compatibility) return NextResponse.json({ error: compatibility }, { status: 400 });
         if (variant.platform === 'youtube' && (!variant.title || variant.title.length > 100)) {
           return NextResponse.json({ error: 'YouTube requires a video and a title of at most 100 characters' }, { status: 400 });
@@ -139,10 +170,17 @@ export async function POST(req: NextRequest) {
     const accounts: { id: string; platform: string }[] = [];
 
     for (const platform of post.targetPlatforms) {
-      const chosen = available.find((a) => a.platform === platform && post.accountIds?.includes(a.id)) ||
-                     available.find((a) => a.platform === platform);
-      if (chosen && !accounts.some((a) => a.id === chosen.id)) {
-        accounts.push(chosen);
+      const explicitForPlatform = post.accountIds?.length
+        ? available.filter((a) => a.platform === platform && post.accountIds!.includes(a.id))
+        : [];
+      const selectedForPlatform = explicitForPlatform.length > 0
+        ? explicitForPlatform
+        : available.filter((a) => a.platform === platform).slice(0, 1);
+
+      for (const chosen of selectedForPlatform) {
+        if (!accounts.some((a) => a.id === chosen.id)) {
+          accounts.push(chosen);
+        }
       }
     }
 
@@ -154,7 +192,9 @@ export async function POST(req: NextRequest) {
     const { data, error } = await db.rpc(post.queueNext ? 'create_queued_campaign' : 'create_campaign', {
       owner_id: user.id,
       campaign: {
-        id, title: post.title || 'Untitled post', raw_prompt: post.rawPrompt, media_asset_id: post.mediaAssetId,
+        id, title: post.title || 'Untitled post', raw_prompt: post.rawPrompt,
+        media_asset_id: primaryAssetId,
+        media_asset_ids: resolvedAssetIds,
         publishing_mode: post.publishingMode, status, scheduled_for: post.draft ? null : post.scheduledFor,
         target_platforms: post.targetPlatforms,
         recurrences: post.recurrences,
@@ -168,17 +208,48 @@ export async function POST(req: NextRequest) {
     }
     if (error || !data?.id) throw error ?? new Error('Post was not saved');
 
-    if (status === 'approved' && !post.scheduledFor && !post.queueNext && post.publishingMode === 'automatic') {
-      after(async () => {
-        try {
-          await dispatchCampaign(db, user.id, id);
-        } catch (dispatchErr) {
-          console.error('Async dispatchCampaign error:', dispatchErr);
+    if (resolvedAssetIds.length > 1) {
+      const storedMulti = Array.isArray((data as { media_asset_ids?: unknown }).media_asset_ids) &&
+        (data as { media_asset_ids: unknown[] }).media_asset_ids.length === resolvedAssetIds.length;
+      if (!storedMulti) {
+        if (await supportsMultiMediaColumn(db)) {
+          await db.from('posts').update({ media_asset_ids: resolvedAssetIds }).eq('id', id).eq('user_id', user.id);
+        } else {
+          await saveMultiMediaFallback(db, user.id, id, resolvedAssetIds);
         }
-      });
+      }
     }
 
-    return NextResponse.json({ success: true, post: data }, { status: 201 });
+    if (status === 'approved' && !post.scheduledFor && !post.queueNext && post.publishingMode === 'automatic') {
+      if (post.async) {
+        after(async () => {
+          try {
+            await dispatchCampaign(db, user.id, id);
+          } catch (dispatchErr) {
+            console.error('Async dispatchCampaign error:', dispatchErr);
+          }
+        });
+      } else {
+        await dispatchCampaign(db, user.id, id);
+        const { data: updatedPost } = await db
+          .from('posts')
+          .select('*, post_variants(*), post_targets(*)')
+          .eq('id', id)
+          .eq('user_id', user.id)
+          .maybeSingle();
+        if (updatedPost) {
+          return NextResponse.json({
+            success: true,
+            post: { ...updatedPost, media_asset_ids: updatedPost.media_asset_ids?.length ? updatedPost.media_asset_ids : resolvedAssetIds },
+          }, { status: 201 });
+        }
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      post: { ...data, media_asset_ids: data.media_asset_ids?.length ? data.media_asset_ids : resolvedAssetIds },
+    }, { status: 201 });
   } catch {
     return NextResponse.json({ error: 'Could not save the post. Try again.' }, { status: 503 });
   }

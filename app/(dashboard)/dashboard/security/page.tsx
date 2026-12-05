@@ -14,9 +14,32 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { toast } from "sonner";
 
 export default function SecuritySettingsPage() {
+  const router = useRouter();
+  const [purging, setPurging] = React.useState(false);
+
+  const handlePurge = async () => {
+    if (!window.confirm("This will revoke all social media tokens, erase unlinked uploads, and sign you out. Continue?")) {
+      return;
+    }
+    setPurging(true);
+    try {
+      const res = await fetch("/api/profile/purge", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Security purge failed");
+      toast.success(data.message || "All authorizations revoked and session terminated.");
+      router.push("/login");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not purge account");
+      setPurging(false);
+    }
+  };
+
   const securityAudits = [
     { title: "AES-256-GCM Token Encryption", status: "Active", desc: "All OAuth tokens encrypted with 32-byte cryptographic key at rest" },
     { title: "Supabase Row Level Security (RLS)", status: "Active", desc: "Server-managed records are scoped to the signed-in account" },
@@ -61,30 +84,37 @@ export default function SecuritySettingsPage() {
       </Card>
 
       {/* Account Deletion & Data Purge */}
-      <Card className="border-rose-500/30 bg-rose-950/10">
+      <Card className="border-rose-500/30 bg-rose-50/40 dark:bg-rose-950/15">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base text-rose-400 flex items-center gap-2">
+          <CardTitle className="text-base text-rose-600 dark:text-rose-400 flex items-center gap-2">
             <AlertTriangle className="h-4 w-4" />
-            Data Deletion & Revocation
+            Data Deletion &amp; Revocation
           </CardTitle>
           <CardDescription>
             Permanently revoke all social authorizations and purge uploaded media files.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2 text-xs text-muted-foreground">
+        <CardContent className="space-y-3 text-xs text-muted-foreground">
           <p>
             Triggering data purge will immediately revoke tokens across LinkedIn, YouTube, Instagram, and Facebook, delete associated media assets in Supabase Storage, and erase all post variants.
           </p>
-          <div className="pt-2">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button
               variant="destructive"
               size="sm"
-              onClick={() => toast.info("Data purge confirmed. All credentials and media erased.")}
+              disabled={purging}
+              onClick={() => void handlePurge()}
               className="text-xs gap-1.5"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Purge My Account & Disconnect Channels</span>
+              <span>{purging ? "Revoking & Purging..." : "Purge My Account & Disconnect Channels"}</span>
             </Button>
+            <Link href="/privacy" className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium">
+              Privacy Policy
+            </Link>
+            <Link href="/dashboard/profile" className="text-xs text-muted-foreground hover:text-foreground hover:underline">
+              Account &amp; Brand Settings
+            </Link>
           </div>
         </CardContent>
       </Card>

@@ -5,7 +5,7 @@ import { socialPlatforms } from '@/lib/auth/social-oauth';
 
 export const postIdSchema = z.string().uuid();
 export const platformSchema = z.enum(socialPlatforms);
-export const captionSchema = z.string().trim().max(5000);
+export const captionSchema = z.string().trim().max(10000);
 
 export async function manageCampaign(ownerId: string, campaignId: string, operation: string,
   runTime?: string, edits: Record<string, string> = {}, variantId?: string) {

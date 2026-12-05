@@ -8,7 +8,7 @@ const other = '20000000-0000-4000-8000-000000000000';
 const facebook = '30000000-0000-4000-8000-000000000000';
 const linkedin = '40000000-0000-4000-8000-000000000000';
 const id = '50000000-0000-4000-8000-000000000000';
-const migrations = ['20261119000000_legacy_workspace_bridge.sql', '20261120000000_initial_schema.sql', '20261121000000_reliable_publishing.sql', '20261122000000_upload_automation.sql', '20261122010000_workspace.sql', '20261122020000_claim_campaign_publishing_job.sql'];
+const migrations = ['20261119000000_legacy_workspace_bridge.sql', '20261120000000_initial_schema.sql', '20261121000000_reliable_publishing.sql', '20261122000000_upload_automation.sql', '20261122010000_workspace.sql', '20261122020000_claim_campaign_publishing_job.sql', '20261203000000_multi_image_posts.sql'];
 
 async function fixture(t, prepare) {
   const db = await PGlite.create();
@@ -278,4 +278,75 @@ test('YouTube receipts remain processing until an official status is recorded', 
   assert.equal(await report('video-receipt', 'published'), true);
   assert.equal(await report('video-receipt', 'processing'), false);
   assert.equal((await db.query('select status from posts')).rows[0].status, 'published');
+});
+
+test('multi-image campaigns store ordered media_asset_ids, validate ownership, and limit to 10 slides', async (t) => {
+  const db = await fixture(t);
+  const assets = [
+    '70000000-0000-4000-8000-000000000001',
+    '70000000-0000-4000-8000-000000000002',
+    '70000000-0000-4000-8000-000000000003',
+  ];
+  for (let i = 0; i < assets.length; i++) {
+    await db.query(
+      `insert into media_assets(id,user_id,file_name,file_path,file_size,mime_type,media_type,checksum_sha256)
+       values($1,$2,$3,$4,100,'image/jpeg','image',$5)`,
+      [assets[i], owner, `slide-${i}.jpg`, `path-${i}.jpg`, `checksum-${i}`]
+    );
+  }
+  const foreignAsset = '70000000-0000-4000-8000-000000000099';
+  await db.query(
+    `insert into media_assets(id,user_id,file_name,file_path,file_size,mime_type,media_type,checksum_sha256)
+     values($1,$2,'other.jpg','other.jpg',100,'image/jpeg','image','checksum-other')`,
+    [foreignAsset, other]
+  );
+
+  await assert.rejects(
+    db.query('select create_campaign($1,$2,$3,$4)', [
+      owner,
+      JSON.stringify({ id, status: 'approved', publishing_mode: 'automatic', media_asset_ids: [assets[0], foreignAsset], target_platforms: ['facebook'] }),
+      JSON.stringify([{ platform: 'facebook', caption: 'Caption', hashtags: [] }]),
+      JSON.stringify([{ id: facebook }]),
+    ]),
+    /Media asset unavailable/
+  );
+
+  await assert.rejects(
+    db.query('select create_campaign($1,$2,$3,$4)', [
+      owner,
+      JSON.stringify({ id, status: 'approved', publishing_mode: 'automatic', media_asset_ids: Array(11).fill(assets[0]), target_platforms: ['facebook'] }),
+      JSON.stringify([{ platform: 'facebook', caption: 'Caption', hashtags: [] }]),
+      JSON.stringify([{ id: facebook }]),
+    ]),
+    /at most 10/
+  );
+
+  const saved = (await db.query('select (create_campaign($1,$2,$3,$4)).* ', [
+    owner,
+    JSON.stringify({ id, status: 'approved', publishing_mode: 'automatic', media_asset_ids: assets, target_platforms: ['facebook', 'linkedin'] }),
+    JSON.stringify(['facebook', 'linkedin'].map((platform) => ({ platform, caption: 'Carousel caption', hashtags: [] }))),
+    JSON.stringify([{ id: facebook }, { id: linkedin }]),
+  ])).rows[0];
+  assert.equal(saved.media_asset_id, assets[0]);
+  assert.deepEqual(saved.media_asset_ids, assets);
+});
+
+test('requeue_stale_campaign_job recovers interrupted publishing jobs without duplicating active runs', async (t) => {
+  const db = await fixture(t);
+  await create(db, { status: 'approved', mode: 'automatic' });
+  const claimed = (await db.query('select * from claim_campaign_publishing_job($1,$2)', [owner, id])).rows[0];
+  assert.ok(claimed);
+  await db.query("update post_targets set status='publishing' where post_id=$1", [id]);
+
+  // Active job (< 90s) must not be hijacked while still running
+  assert.equal((await db.query('select requeue_stale_campaign_job($1,$2) as ok', [owner, id])).rows[0].ok, false);
+
+  // Backdate job beyond 90s stale threshold and verify recovery
+  await db.query("update publishing_jobs set updated_at = now() - interval '2 minutes' where id=$1", [claimed.id]);
+  assert.equal((await db.query('select requeue_stale_campaign_job($1,$2) as ok', [other, id])).rows[0].ok, false);
+  assert.equal((await db.query('select requeue_stale_campaign_job($1,$2) as ok', [owner, id])).rows[0].ok, true);
+
+  const reclaimed = (await db.query('select * from claim_campaign_publishing_job($1,$2)', [owner, id])).rows[0];
+  assert.ok(reclaimed);
+  assert.notEqual(reclaimed.id, claimed.id);
 });

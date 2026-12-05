@@ -1,4 +1,4 @@
-import { Activity, BarChart3, CalendarDays, CalendarRange, CircleCheck, Clock3, FilePenLine, History, Images, LayoutGrid, Link2, MessageSquare, Send, Settings2, ShieldCheck, Sparkles, Video } from "lucide-react";
+import { Activity, BarChart3, CalendarDays, CalendarRange, CircleCheck, Clock3, FilePenLine, History, Images, KeyRound, LayoutGrid, Link2, MessageSquare, Send, Settings2, ShieldCheck, Sparkles, Video } from "lucide-react";
 
 export const workspaceNavigation = [
   { label: "Workspace", links: [
@@ -23,6 +23,7 @@ export const workspaceNavigation = [
     { label: "Analytics", url: "/dashboard/analytics", icon: BarChart3 },
     { label: "Automation", url: "/dashboard/automation", icon: Activity },
     { label: "Settings", url: "/dashboard/profile", icon: Settings2 },
+    { label: "Security & Data", url: "/dashboard/security", icon: KeyRound },
   ] },
 ];
 

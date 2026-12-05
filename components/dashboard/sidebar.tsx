@@ -36,8 +36,8 @@ export function Sidebar({ close }: { close?: () => void }) {
           onClick={close}
           className="flex min-w-0 items-center gap-2.5 group"
         >
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-xs">
-            <Layers size={15} className="transition-transform group-hover:scale-105" />
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-600 text-white shadow-md shadow-indigo-500/25">
+            <Layers size={16} className="transition-transform group-hover:scale-105" />
           </div>
           {!collapsed && (
             <div className="flex items-center gap-1.5 min-w-0">
@@ -66,7 +66,7 @@ export function Sidebar({ close }: { close?: () => void }) {
           <Link
             href="/dashboard/create-post"
             onClick={close}
-            className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shadow-xs transition-colors"
+            className="flex h-9 w-full items-center justify-center gap-2 rounded-xl btn-gradient text-xs font-semibold"
           >
             <Plus size={14} />
             <span>New Post</span>
@@ -78,7 +78,7 @@ export function Sidebar({ close }: { close?: () => void }) {
             href="/dashboard/create-post"
             onClick={close}
             title="New Post"
-            className="flex size-8 items-center justify-center rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors"
+            className="flex size-9 items-center justify-center rounded-xl btn-gradient"
           >
             <Plus size={15} />
           </Link>
@@ -108,7 +108,7 @@ export function Sidebar({ close }: { close?: () => void }) {
                     "flex h-8 items-center gap-2.5 rounded-md px-2 text-xs transition-colors font-medium relative",
                     collapsed && "justify-center px-0",
                     isActive
-                      ? "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold"
+                      ? "bg-gradient-to-r from-indigo-500/12 via-violet-500/10 to-transparent text-indigo-700 dark:text-indigo-300 font-semibold"
                       : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                   )}
                 >

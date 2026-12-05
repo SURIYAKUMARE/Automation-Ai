@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -53,9 +54,23 @@ export function ContentPlanner() {
           onChange={(event) => setTheme(event.target.value)} maxLength={500} required />
         <Button type="submit" disabled={pending || !theme.trim()}>{pending ? "Generating…" : "Suggest a plan"}</Button>
       </form>
-      {ideas.length > 0 && <ol className="grid gap-2 text-sm sm:grid-cols-2">{ideas.map((idea, index) => <li key={index} className="rounded border p-3">
-        <p className="text-xs capitalize text-muted-foreground">{idea.day} · {idea.targetPlatform}</p>
-        <p className="font-medium">{idea.suggestedTitle}</p><p>{idea.focus}</p><p className="mt-1 text-xs text-muted-foreground">{idea.rationale}</p>
+      {ideas.length > 0 && <ol className="grid gap-2 text-sm sm:grid-cols-2">{ideas.map((idea, index) => <li key={index} className="rounded border p-3 flex flex-col justify-between gap-2">
+        <div>
+          <p className="text-xs capitalize text-muted-foreground">{idea.day} · {idea.targetPlatform}</p>
+          <p className="font-medium">{idea.suggestedTitle}</p><p>{idea.focus}</p><p className="mt-1 text-xs text-muted-foreground">{idea.rationale}</p>
+        </div>
+        <div className="pt-1">
+          <Link
+            href={`/dashboard/create-post?${new URLSearchParams({
+              platform: idea.targetPlatform,
+              title: idea.suggestedTitle,
+              prompt: `${idea.focus}\n\n${idea.rationale}`,
+            }).toString()}`}
+            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+          >
+            Draft in Composer →
+          </Link>
+        </div>
       </li>)}</ol>}
       <div className="space-y-2 border-t pt-3">
         <Button size="sm" variant="outline" disabled={timingPending} onClick={() => void checkTimes()}>

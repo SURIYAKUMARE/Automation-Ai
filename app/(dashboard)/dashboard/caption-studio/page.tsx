@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Sparkles,
   Upload,
@@ -17,6 +18,7 @@ import {
   Trash2,
   ExternalLink,
   History,
+  Lightbulb,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -24,12 +26,20 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { GeminiAnalysisResult, SupportedLanguage, SupportedTone, SocialPlatform } from "@/types";
-import { prepareMediaPreview } from "@/lib/ai/media-preview";
+import { prepareMediaPreview, prepareMultiImagePreviews } from "@/lib/ai/media-preview";
 import { TrendResearch } from "@/components/dashboard/trend-research";
 import { PlatformIcon } from "@/components/platform-icon";
 import { cn } from "@/lib/utils";
+import {
+  ALL_RATHINAM_HASHTAGS,
+  parseHashtagList,
+  RATHINAM_CORE_HASHTAGS,
+  RATHINAM_PROMPT_TEMPLATES,
+} from "@/lib/branding/rathinam";
 
 const EDITORIAL_PRESETS = [
+  { label: "RTC Event Highlight", icon: Sparkles, prompt: RATHINAM_PROMPT_TEMPLATES[0].prompt, tone: "Creative" as SupportedTone, lang: "English" as SupportedLanguage },
+  { label: "RTC Placements", icon: Layers, prompt: RATHINAM_PROMPT_TEMPLATES[1].prompt, tone: "Professional" as SupportedTone, lang: "English" as SupportedLanguage },
   { label: "Product Announcement", icon: Layers, prompt: "Excited to introduce our latest product update designed to help teams work faster and smarter.", tone: "Professional" as SupportedTone, lang: "English" as SupportedLanguage },
   { label: "Engineering Behind-The-Scenes", icon: Cpu, prompt: "A peek behind the scenes into how we solved our biggest technical challenge this sprint.", tone: "Professional" as SupportedTone, lang: "English" as SupportedLanguage },
   { label: "Actionable Growth Tip", icon: SlidersHorizontal, prompt: "3 simple, actionable tactics you can apply today to streamline your workflow and save 5 hours a week.", tone: "Creative" as SupportedTone, lang: "English" as SupportedLanguage },
@@ -45,13 +55,26 @@ interface SavedSnippet {
   hashtags: string;
 }
 
+interface PostIdeaItem {
+  id: string;
+  title: string;
+  hook: string;
+  suggestedPlatform: SocialPlatform;
+  format?: string;
+}
+
 export default function AICaptionStudioPage() {
-  const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+  const router = useRouter();
+  const [selectedFiles, setSelectedFiles] = React.useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = React.useState<string[]>([]);
+  const selectedFile = selectedFiles[0] || null;
+  const previewUrl = previewUrls[0] || null;
   const [userPrompt, setUserPrompt] = React.useState("");
   const [language, setLanguage] = React.useState<SupportedLanguage>("English");
   const [tone, setTone] = React.useState<SupportedTone>("Professional");
   const [isGenerating, setIsGenerating] = React.useState(false);
+  const [ideasLoading, setIdeasLoading] = React.useState(false);
+  const [postIdeas, setPostIdeas] = React.useState<PostIdeaItem[]>([]);
   const [analysisResult, setAnalysisResult] = React.useState<GeminiAnalysisResult | null>(null);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
   const [activePlatformTab, setActivePlatformTab] = React.useState<SocialPlatform>("instagram");
@@ -75,16 +98,23 @@ export default function AICaptionStudioPage() {
     return () => controller.abort();
   }, []);
 
-  React.useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
+  React.useEffect(() => () => {
+    previewUrls.forEach((url) => URL.revokeObjectURL(url));
+  }, [previewUrls]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.currentTarget.files?.[0];
-    if (!file || isGenerating) return;
+    const rawFiles = Array.from(e.currentTarget.files || []);
+    if (!rawFiles.length || isGenerating) return;
     e.currentTarget.value = "";
+    const firstVideo = rawFiles.find((f) => f.type.startsWith("video/"));
+    const nextFiles = firstVideo ? [firstVideo] : rawFiles.slice(0, 10);
+    if (!firstVideo && rawFiles.length > 10) {
+      toast.info("Capped carousel preview to the first 10 photos.");
+    }
     setAnalysisResult(null);
-    setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
-    void handleGenerate(file);
+    setSelectedFiles(nextFiles);
+    setPreviewUrls(nextFiles.map((f) => URL.createObjectURL(f)));
+    void handleGenerate(nextFiles);
   };
 
   const handleSelectPreset = (preset: typeof EDITORIAL_PRESETS[0]) => {
@@ -94,19 +124,25 @@ export default function AICaptionStudioPage() {
     toast.info(`Applied preset: ${preset.label}`);
   };
 
-  const handleGenerate = async (attachedFile?: File) => {
+  const handleGenerate = async (attachedFiles?: File[]) => {
     setIsGenerating(true);
     const notice = toast.loading("Generating captions and titles...");
 
     try {
-      const file = attachedFile ?? selectedFile;
-      const media = file ? await prepareMediaPreview(file, file.type.startsWith("video/")) : {};
+      const files = attachedFiles ?? selectedFiles;
+      let media: Record<string, unknown> = {};
+      if (files.length === 1) {
+        const file = files[0];
+        media = await prepareMediaPreview(file, file.type.startsWith("video/"));
+      } else if (files.length > 1) {
+        media = await prepareMultiImagePreviews(files.slice(0, 10));
+      }
 
       const res = await fetch("/api/ai/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userPrompt: attachedFile ? undefined : userPrompt.trim() || undefined,
+          userPrompt: attachedFiles?.length ? undefined : userPrompt.trim() || undefined,
           language,
           tone,
           ...media,
@@ -124,6 +160,75 @@ export default function AICaptionStudioPage() {
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleFetchIdeas = async () => {
+    const niche = userPrompt.trim() || "modern creator growth and automation";
+    setIdeasLoading(true);
+    const notice = toast.loading("Brainstorming 5 platform-tailored post hooks...");
+    try {
+      const res = await fetch("/api/ai/post-ideas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          niche: niche.slice(0, 200),
+          language,
+          tone,
+          count: 5,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Could not generate post ideas");
+      setPostIdeas(json.ideas || []);
+      toast.success("Generated 5 fresh hook ideas!", { id: notice });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not generate post ideas", { id: notice });
+    } finally {
+      setIdeasLoading(false);
+    }
+  };
+
+  const applyRathinamHashtags = (tagsToAdd: readonly string[], prioritizeCampus = false) => {
+    setAnalysisResult((prev) => {
+      if (!prev) return prev;
+      const existingVariant = prev.platforms[activePlatformTab];
+      if (!existingVariant) return prev;
+      const existing = existingVariant.hashtags || [];
+      const merged = prioritizeCampus
+        ? parseHashtagList([...tagsToAdd, ...existing]).slice(0, 30)
+        : parseHashtagList([...existing, ...tagsToAdd]).slice(0, 30);
+      return {
+        ...prev,
+        platforms: {
+          ...prev.platforms,
+          [activePlatformTab]: {
+            ...existingVariant,
+            hashtags: merged,
+          },
+        },
+      };
+    });
+    toast.success("Added #RathinamTechnicalCampus hashtags!");
+  };
+
+  const handleUseInComposer = () => {
+    if (!analysisResult) return;
+    try {
+      sessionStorage.setItem(
+        "socialsync_composer_handoff",
+        JSON.stringify({
+          platform: activePlatformTab,
+          selectedPlatforms: (Object.keys(analysisResult.platforms) as SocialPlatform[]).filter((p) =>
+            Boolean(analysisResult.platforms[p]?.caption)
+          ),
+          topicPrompt: userPrompt.trim() || analysisResult.summary,
+          platforms: analysisResult.platforms,
+        })
+      );
+    } catch {
+      // Navigate anyway
+    }
+    router.push("/dashboard/create-post");
   };
 
   const copyToClipboard = (text: string, key: string) => {
@@ -314,6 +419,7 @@ export default function AICaptionStudioPage() {
                 <input
                   id="studio-file-upload"
                   type="file"
+                  multiple
                   disabled={isGenerating}
                   accept="image/*,video/*"
                   onChange={handleFileChange}
@@ -324,18 +430,24 @@ export default function AICaptionStudioPage() {
                   <div className="w-full space-y-2">
                     {selectedFile?.type.startsWith("video/") ? (
                       <video src={previewUrl} controls playsInline aria-label="Video preview" className="max-h-40 w-full rounded-md object-contain" />
+                    ) : previewUrls.length > 1 ? (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {previewUrls.slice(0, 6).map((url, idx) => (
+                          <img key={url + idx} src={url} alt={`Slide ${idx + 1}`} className="h-16 w-full rounded-md object-cover border border-border" />
+                        ))}
+                      </div>
                     ) : (
                       <img src={previewUrl} alt="Studio Preview" className="max-h-40 w-full rounded-md object-contain" />
                     )}
                     <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium block">
-                      Replace Asset
+                      {previewUrls.length > 1 ? `${previewUrls.length} Carousel Slides — Replace Assets` : "Replace Asset"}
                     </span>
                   </div>
                 ) : (
                   <div className="space-y-1.5 py-3">
                     <Upload className="mx-auto size-5 text-muted-foreground" />
-                    <p className="text-xs font-medium text-foreground">Attach Photo or Video</p>
-                    <p className="text-[10px] text-muted-foreground">JPG, PNG, WebP, MP4</p>
+                    <p className="text-xs font-medium text-foreground">Attach Photos (1-10) or Video</p>
+                    <p className="text-[10px] text-muted-foreground">JPG, PNG, WebP Carousel, MP4</p>
                   </div>
                 )}
               </label>
@@ -385,14 +497,58 @@ export default function AICaptionStudioPage() {
                 </div>
               </div>
 
-              <Button
-                onClick={() => void handleGenerate()}
-                disabled={isGenerating}
-                className="w-full gap-1.5 text-xs h-9 rounded-lg font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
-              >
-                <Sparkles className={cn("size-3.5", isGenerating && "animate-spin")} />
-                <span>{isGenerating ? "Generating..." : "Generate Captions"}</span>
-              </Button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Button
+                  onClick={() => void handleGenerate()}
+                  disabled={isGenerating}
+                  className="w-full gap-1.5 text-xs h-9 rounded-lg font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+                >
+                  <Sparkles className={cn("size-3.5", isGenerating && "animate-spin")} />
+                  <span>{isGenerating ? "Generating..." : "Generate Captions"}</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void handleFetchIdeas()}
+                  disabled={ideasLoading || isGenerating}
+                  className="w-full gap-1.5 text-xs h-9 rounded-lg font-medium border-border"
+                >
+                  <Lightbulb className={cn("size-3.5 text-amber-500", ideasLoading && "animate-pulse")} />
+                  <span>{ideasLoading ? "Thinking..." : "5 Hook Ideas"}</span>
+                </Button>
+              </div>
+
+              {postIdeas.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-border">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-foreground">Click an idea to draft:</span>
+                    <button type="button" onClick={() => setPostIdeas([])} className="text-muted-foreground hover:text-foreground">
+                      Clear
+                    </button>
+                  </div>
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                    {postIdeas.map((idea) => (
+                      <button
+                        key={idea.id}
+                        type="button"
+                        onClick={() => {
+                          setUserPrompt(`${idea.title}\n\nOpening Hook: ${idea.hook}`);
+                          setActivePlatformTab(idea.suggestedPlatform);
+                          toast.info(`Loaded ${idea.suggestedPlatform} hook into prompt`);
+                        }}
+                        className="w-full text-left rounded-lg border border-border bg-muted/20 hover:bg-muted/60 p-2 text-[11px] space-y-0.5 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-1 font-semibold text-foreground">
+                          <span className="truncate">{idea.title}</span>
+                          <span className="uppercase text-[9px] text-indigo-600 dark:text-indigo-400 shrink-0">{idea.suggestedPlatform}</span>
+                        </div>
+                        <p className="text-muted-foreground line-clamp-2">{idea.hook}</p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -538,11 +694,29 @@ export default function AICaptionStudioPage() {
                       </div>
 
                       {/* Hashtags display */}
-                      {variant.hashtags && variant.hashtags.length > 0 && (
-                        <div className="space-y-1">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-                            Hashtags ({variant.hashtags.length})
+                            Hashtags ({variant.hashtags?.length || 0})
                           </label>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => applyRathinamHashtags(RATHINAM_CORE_HASHTAGS, true)}
+                              className="rounded-md border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 transition-colors"
+                            >
+                              + Official RTC Tags
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => applyRathinamHashtags(ALL_RATHINAM_HASHTAGS, true)}
+                              className="rounded-md border border-indigo-600/40 bg-indigo-600 hover:bg-indigo-700 px-2 py-0.5 text-[10px] font-semibold text-white transition-colors"
+                            >
+                              + All #RathinamTechnicalCampus
+                            </button>
+                          </div>
+                        </div>
+                        {variant.hashtags && variant.hashtags.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 p-2.5 rounded-lg border border-border bg-background">
                             {variant.hashtags.map((h, i) => (
                               <span
@@ -553,8 +727,8 @@ export default function AICaptionStudioPage() {
                               </span>
                             ))}
                           </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
 
                       {/* Call to action & rationale */}
                       {variant.rationale && (
@@ -588,12 +762,15 @@ export default function AICaptionStudioPage() {
                           </Button>
                         </div>
 
-                        <Link href="/dashboard/create-post">
-                          <Button size="sm" className="text-xs h-8 gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs">
-                            <span>Use in Composer</span>
-                            <ExternalLink className="size-3.5" />
-                          </Button>
-                        </Link>
+                        <Button
+                          size="sm"
+                          type="button"
+                          onClick={handleUseInComposer}
+                          className="text-xs h-8 gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+                        >
+                          <span>Use in Composer</span>
+                          <ExternalLink className="size-3.5" />
+                        </Button>
                       </div>
                     </div>
                   );

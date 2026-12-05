@@ -48,6 +48,14 @@ export async function POST(req: NextRequest) {
       role: 'user',
       createdAt: data.user.created_at,
     };
+    try {
+      await db.from('automation_rules').upsert({
+        user_id: data.user.id,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id', ignoreDuplicates: true });
+    } catch {
+      // Non-fatal provisioning fallback
+    }
     return setSessionCookie(NextResponse.json({ success: true, user }), user);
   } catch (error) {
     if (error instanceof SupabaseConfigurationError) {

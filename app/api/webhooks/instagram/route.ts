@@ -42,13 +42,16 @@ export async function GET(req: NextRequest) {
 
   const expectedToken =
     process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN ||
-    process.env.META_WEBHOOK_VERIFY_TOKEN ||
-    "3af370f33ea9676736d29980fb5aa7088ebb9fd7aeb81a1b";
+    process.env.META_WEBHOOK_VERIFY_TOKEN;
+
+  if (!expectedToken) {
+    return new NextResponse("Server configuration error: Webhook verify token not configured.", { status: 500 });
+  }
 
   if (
     mode === "subscribe" &&
     token &&
-    (token === process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN || token === expectedToken) &&
+    timingSafeEqualStr(token, expectedToken) &&
     challenge !== null
   ) {
     return new NextResponse(challenge, {

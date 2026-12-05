@@ -31,6 +31,7 @@ interface PostHistoryEntry {
   date: string;
   status: PostStatus;
   mode: "automatic" | "manual_approval";
+  mediaCount?: number;
   targets: Array<{
     id: string;
     platform: SocialPlatform;
@@ -69,6 +70,7 @@ export default function PostHistory({
   const [isLoading, setIsLoading] = React.useState(true);
   const [loadFailed, setLoadFailed] = React.useState(false);
   const [pending, setPending] = React.useState("");
+  const [reloadTick, setReloadTick] = React.useState(0);
 
   React.useEffect(() => {
     async function loadHistory() {
@@ -90,6 +92,11 @@ export default function PostHistory({
               : "Recently",
             status: p.status,
             mode: p.publishing_mode || "automatic",
+            mediaCount: Array.isArray(p.media_asset_ids) && p.media_asset_ids.length > 0
+              ? p.media_asset_ids.length
+              : p.media_asset_id
+                ? 1
+                : 0,
             targets: (p.post_targets || []).map((t: any) => ({
               id: t.id,
               platform: t.platform,
@@ -109,11 +116,11 @@ export default function PostHistory({
     loadHistory();
     const refresh = window.setInterval(loadHistory, 8000);
     return () => window.clearInterval(refresh);
-  }, [view, postId, selectedStatus]);
+  }, [view, postId, selectedStatus, reloadTick]);
 
   async function queuePost(post: PostHistoryEntry) {
     setPending(post.id);
-    const notice = toast.loading("Queueing post for publishing...");
+    const notice = toast.loading("Publishing post to connected channels...");
     try {
       const response = await fetch("/api/posts/publish", {
         method: "POST",
@@ -122,8 +129,27 @@ export default function PostHistory({
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setPosts((current) => current.map((item) => (item.id === post.id ? { ...item, status: data.post.status } : item)));
-      toast.success("Post queued for destinations!", { id: notice });
+      const updatedTargets = (data.post?.post_targets || post.targets).map((t: any) => ({
+        id: t.id,
+        platform: t.platform,
+        status: t.status,
+        externalPostId: t.external_post_id,
+        externalPostUrl: t.external_post_url,
+        errorMessage: t.error_message,
+      }));
+      setPosts((current) =>
+        current.map((item) =>
+          item.id === post.id
+            ? { ...item, status: data.post?.status || item.status, targets: updatedTargets }
+            : item
+        )
+      );
+      const failedTarget = updatedTargets.find((t: any) => t.status === "failed" || t.status === "reauthorization_required");
+      if (failedTarget && !updatedTargets.some((t: any) => t.status === "published" || t.status === "processing")) {
+        toast.error(failedTarget.errorMessage || "Publishing failed — open Audit for details", { id: notice });
+      } else {
+        toast.success("Post published / updated!", { id: notice });
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not queue the post", { id: notice });
     } finally {
@@ -133,13 +159,20 @@ export default function PostHistory({
 
   async function retryTarget(id: string) {
     setPending(id);
-    const notice = toast.loading("Dispatching background retry...");
+    const notice = toast.loading("Retrying destination publish...");
     try {
       const response = await fetch("/api/publishing/targets/" + id + "/retry", { method: "POST" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      toast.success("Target retry dispatched successfully!", { id: notice });
+      if (result.target?.status === "published" || result.target?.status === "processing") {
+        toast.success(`Published on ${result.target.platform}!`, { id: notice });
+      } else if (result.target?.status === "failed" || result.target?.status === "reauthorization_required") {
+        toast.error(result.target.error_message || `Retry failed for ${result.target.platform}`, { id: notice });
+      } else {
+        toast.success("Target retry completed!", { id: notice });
+      }
       setInspectItem(null);
+      setReloadTick((tick) => tick + 1);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not retry the destination", { id: notice });
     } finally {
@@ -170,11 +203,19 @@ export default function PostHistory({
           </p>
         </div>
 
-        <Link href="/dashboard/create-post">
-          <Button variant="stitch" size="sm" className="h-9 text-xs rounded-xl shadow-md shadow-indigo-500/20">
-            Create Post
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm" className="h-9 text-xs rounded-xl gap-1.5">
+            <a href="/api/analytics/export" download>
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </a>
           </Button>
-        </Link>
+          <Link href="/dashboard/create-post">
+            <Button variant="stitch" size="sm" className="h-9 text-xs rounded-xl shadow-md shadow-indigo-500/20">
+              Create Post
+            </Button>
+          </Link>
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -218,6 +259,18 @@ export default function PostHistory({
                 <option value="draft">Draft</option>
               </select>
             )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setReloadTick((tick) => tick + 1)}
+              className="h-9 text-xs rounded-xl gap-1.5"
+              title="Refresh post list"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Refresh</span>
+            </Button>
           </div>
         </div>
       </Card>
@@ -245,8 +298,21 @@ export default function PostHistory({
             <tbody className="divide-y divide-border/40">
               {filteredPosts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-16 text-muted-foreground text-xs">
-                    {isLoading ? "Loading post history records..." : "No post records match your active search filters."}
+                  <td colSpan={6} className="text-center py-16 text-muted-foreground text-xs space-y-2">
+                    <p>{isLoading ? "Loading post history records..." : "No post records match your active search filters."}</p>
+                    {!isLoading && posts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchTerm("");
+                          setSelectedPlatform("all");
+                          setSelectedStatus("all");
+                        }}
+                        className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                      >
+                        Clear active filters ({posts.length} total posts)
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -258,7 +324,14 @@ export default function PostHistory({
                   return (
                     <tr key={post.id} className="hover:bg-muted/30 transition-colors">
                       <td className="py-3 px-4 font-medium text-foreground max-w-xs">
-                        <div className="truncate font-semibold">{post.title}</div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate font-semibold">{post.title}</span>
+                          {post.mediaCount && post.mediaCount > 1 && (
+                            <span className="shrink-0 rounded bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 text-[9px] font-mono text-indigo-600 dark:text-indigo-400">
+                              {post.mediaCount} photos
+                            </span>
+                          )}
+                        </div>
                         <span className="text-[10px] text-muted-foreground font-mono truncate block">{post.id}</span>
                       </td>
                       <td className="py-3 px-3 font-mono text-muted-foreground whitespace-nowrap text-[11px]">

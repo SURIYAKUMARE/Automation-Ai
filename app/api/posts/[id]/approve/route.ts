@@ -28,7 +28,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const response = await manageCampaign(user.id, id, action, publishImmediately ? new Date().toISOString() : undefined, captions, variantId);
   if (response.ok && action === 'approved' && publishImmediately) {
-    await dispatchCampaign(createAdminClient(), user.id, id);
+    const db = createAdminClient();
+    const dispatch = await dispatchCampaign(db, user.id, id);
+    const body = await response.json().catch(() => ({}));
+    const { data: post } = await db
+      .from('posts')
+      .select('*, post_variants(*), post_targets(*)')
+      .eq('id', id)
+      .eq('user_id', user.id)
+      .maybeSingle();
+    return NextResponse.json({ ...body, post: post ?? body.post, dispatch });
   }
   return response;
 }

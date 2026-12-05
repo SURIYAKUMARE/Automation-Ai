@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth/session';
 import { generateVideoFromImageWithFFmpeg } from '@/lib/publishing/media-inspection';
+import { generateSlideshowFromImagesWithFFmpeg } from '@/lib/publishing/media-normalization';
+
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   const user = await getSessionUser(req);
@@ -8,21 +11,38 @@ export async function POST(req: NextRequest) {
 
   try {
     const formData = await req.formData();
-    const file = formData.get('file');
-    const duration = Math.min(60, Math.max(5, Number(formData.get('duration')) || 30));
+    const multiFiles = formData.getAll('files').filter((f): f is File => typeof f !== 'string');
+    const singleFile = formData.get('file');
+    const imageFiles = multiFiles.length > 0
+      ? multiFiles
+      : (singleFile && typeof singleFile !== 'string' ? [singleFile] : []);
 
-    if (!file || typeof file === 'string') {
+    if (imageFiles.length === 0) {
       return NextResponse.json({ error: 'Please upload an image file to convert' }, { status: 400 });
     }
+    if (imageFiles.length > 10) {
+      return NextResponse.json({ error: 'Slideshow conversion supports up to 10 images' }, { status: 400 });
+    }
 
-    const imageBytes = Buffer.from(await file.arrayBuffer());
-    const { videoBuffer, duration: probedDuration, width, height } = await generateVideoFromImageWithFFmpeg(
-      imageBytes,
-      duration
-    );
+    const buffers = await Promise.all(imageFiles.map(async (file) => Buffer.from(await file.arrayBuffer())));
+    const requestedDuration = Number(formData.get('duration'));
 
-    const baseName = file.name.replace(/\.[^/.]+$/, '');
-    const filename = `${baseName}-youtube-30s.mp4`;
+    const { videoBuffer, duration: probedDuration, width, height } = buffers.length === 1
+      ? await generateVideoFromImageWithFFmpeg(
+          buffers[0],
+          Math.min(60, Math.max(5, requestedDuration || 30))
+        )
+      : await generateSlideshowFromImagesWithFFmpeg(
+          buffers,
+          Math.min(10, Math.max(2, Number.isFinite(requestedDuration) && requestedDuration > 0
+            ? Math.round(requestedDuration / buffers.length)
+            : 4))
+        );
+
+    const baseName = (imageFiles[0].name || 'slideshow').replace(/\.[^/.]+$/, '');
+    const filename = buffers.length > 1
+      ? `${baseName}-carousel-${buffers.length}slides-youtube.mp4`
+      : `${baseName}-youtube-30s.mp4`;
 
     return new NextResponse(new Uint8Array(videoBuffer), {
       status: 200,

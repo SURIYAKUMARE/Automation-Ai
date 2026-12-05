@@ -23,6 +23,10 @@ interface PendingApprovalItem {
   id: string;
   title: string;
   createdAt: string;
+  mediaAssetId?: string | null;
+  mediaCount: number;
+  mediaPreviewUrl?: string;
+  mediaIsVideo?: boolean;
   variants: Array<{
     id: string;
     platform: SocialPlatform;
@@ -45,11 +49,16 @@ export default function ApprovalCenterPage() {
         if (res.ok) {
           const data = await res.json();
           const realItems = data.posts || [];
-          setItems(
-            realItems.map((p: any) => ({
+          const mapped: PendingApprovalItem[] = realItems.map((p: any) => {
+            const mediaIds = Array.isArray(p.media_asset_ids) && p.media_asset_ids.length > 0
+              ? p.media_asset_ids
+              : p.media_asset_id ? [p.media_asset_id] : [];
+            return {
               id: p.id,
               title: p.title || "Untitled Post",
               createdAt: p.created_at ? new Date(p.created_at).toLocaleString() : "Recently",
+              mediaAssetId: mediaIds[0] || null,
+              mediaCount: mediaIds.length,
               variants: (p.post_variants || []).map((v: any) => ({
                 id: v.id || `var-${v.platform}`,
                 platform: v.platform,
@@ -57,8 +66,31 @@ export default function ApprovalCenterPage() {
                 hashtags: v.hashtags || [],
                 isApproved: v.is_approved || false,
               })),
-            }))
-          );
+            };
+          });
+          setItems(mapped);
+
+          // Load primary attachment preview URL asynchronously
+          for (const item of mapped) {
+            if (!item.mediaAssetId) continue;
+            fetch(`/api/media/${encodeURIComponent(item.mediaAssetId)}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((mediaData) => {
+                if (!mediaData?.previewUrl) return;
+                setItems((prev) =>
+                  prev.map((row) =>
+                    row.id === item.id
+                      ? {
+                          ...row,
+                          mediaPreviewUrl: mediaData.previewUrl,
+                          mediaIsVideo: Boolean(mediaData.media?.mime_type?.startsWith("video/")),
+                        }
+                      : row
+                  )
+                );
+              })
+              .catch(() => {});
+          }
         }
       } catch (err) {
         console.error("Failed to load approvals:", err);
@@ -91,6 +123,16 @@ export default function ApprovalCenterPage() {
 
       toast.dismiss();
       toast.success(publishNow ? "Post approved and queued" : "Post approved");
+      if (publishNow) {
+        const targets = (json.post?.post_targets || []) as Array<{ platform: string; status: string; error_message?: string | null }>;
+        const failedTargets = targets.filter((t) => t.status === "failed" || t.status === "reauthorization_required");
+        if (failedTargets.length > 0) {
+          const detail = failedTargets
+            .map((t) => `${t.platform}: ${t.error_message || t.status}`)
+            .join(" • ");
+          toast.error(`Publishing issue detected — ${detail}`);
+        }
+      }
       setItems((prev) => prev.filter((item) => item.id !== postId));
     } catch (err: any) {
       toast.dismiss();
@@ -200,6 +242,30 @@ export default function ApprovalCenterPage() {
                 </CardHeader>
 
                 <CardContent className="p-4 sm:p-6 space-y-4">
+                  {post.mediaCount > 0 && (
+                    <div className="flex items-center gap-3 rounded-xl border border-border/70 bg-muted/20 p-2.5">
+                      {post.mediaPreviewUrl && (
+                        post.mediaIsVideo ? (
+                          <video src={post.mediaPreviewUrl} muted playsInline className="h-14 w-14 rounded-lg object-cover border border-border shrink-0" />
+                        ) : (
+                          <img src={post.mediaPreviewUrl} alt="Attached campaign media" className="h-14 w-14 rounded-lg object-cover border border-border shrink-0" />
+                        )
+                      )}
+                      <div className="text-xs space-y-0.5">
+                        <p className="font-semibold text-foreground">
+                          {post.mediaIsVideo
+                            ? "Video attachment ready"
+                            : post.mediaCount > 1
+                              ? `${post.mediaCount}-photo carousel ready`
+                              : "Photo attachment ready"}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Verified media asset stored in private workspace bucket
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-foreground capitalize">

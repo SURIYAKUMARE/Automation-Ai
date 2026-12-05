@@ -53,11 +53,14 @@ const providers: { id: SocialPlatform; name: string; tag: string; description: s
 
 export default function ConnectedAccountsPage() {
   const [accounts, setAccounts] = useState<Account[]>();
+  const [waStatus, setWaStatus] = useState<{ online: boolean; label: string } | null>(null);
+  const [oauthConfigured, setOauthConfigured] = useState<Partial<Record<SocialPlatform, boolean>>>({});
   const [loadError, setLoadError] = useState(false);
   const [busyAccount, setBusyAccount] = useState("");
   const [reload, setReload] = useState(0);
   const [tokenModalProvider, setTokenModalProvider] = useState<{ id: SocialPlatform; name: string } | null>(null);
   const [tokenInput, setTokenInput] = useState("");
+  const [pageIdInput, setPageIdInput] = useState("");
   const [isSubmittingToken, setIsSubmittingToken] = useState(false);
 
   useEffect(() => {
@@ -65,12 +68,28 @@ export default function ConnectedAccountsPage() {
     fetch("/api/accounts", { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error();
-        setAccounts((await response.json()).accounts);
+        const data = await response.json();
+        setAccounts(data.accounts);
+        if (data.oauthConfigured) setOauthConfigured(data.oauthConfigured);
         setLoadError(false);
       })
       .catch(() => {
         if (!controller.signal.aborted) setLoadError(true);
       });
+    fetch("/api/whatsapp/status", { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const wa = await response.json();
+        if (wa.online && wa.activeSession) {
+          setWaStatus({
+            online: true,
+            label: wa.activeSession.phone ? `+${wa.activeSession.phone}` : wa.activeSession.name || "Connected",
+          });
+        } else {
+          setWaStatus({ online: Boolean(wa.online), label: wa.online ? "Session offline" : "OpenWA offline" });
+        }
+      })
+      .catch(() => {});
     return () => controller.abort();
   }, [reload]);
 
@@ -125,13 +144,16 @@ export default function ConnectedAccountsPage() {
         body: JSON.stringify({
           platform: tokenModalProvider.id,
           accessToken: tokenInput.trim(),
+          ...(pageIdInput.trim() ? { pageId: pageIdInput.trim() } : {}),
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Failed to validate credentials.");
-      toast.success(`${tokenModalProvider.name} connected successfully!`, { id: toastId });
+      const countLabel = data.accountsConnected > 1 ? `${data.accountsConnected} ${tokenModalProvider.name} accounts` : tokenModalProvider.name;
+      toast.success(`${countLabel} connected successfully!`, { id: toastId });
       setTokenModalProvider(null);
       setTokenInput("");
+      setPageIdInput("");
       setReload((v) => v + 1);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to connect", { id: toastId });
@@ -156,7 +178,18 @@ export default function ConnectedAccountsPage() {
 
       {accounts && !loadError && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
-          <p role="status" className="text-sm">{new Set(accounts.filter(a => a.status === "active").map(a => a.platform)).size} of 4 platforms connected</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="status" className="text-sm">{new Set(accounts.filter(a => a.status === "active").map(a => a.platform)).size} of 4 platforms connected</p>
+            {waStatus && (
+              <a
+                href="/dashboard/whatsapp"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 hover:bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors"
+              >
+                <span className={cn("h-2 w-2 rounded-full", waStatus.online ? "bg-emerald-500" : "bg-amber-500")} />
+                <span>WhatsApp: {waStatus.label}</span>
+              </a>
+            )}
+          </div>
           {accounts.some(a => a.status === "active") && <Button asChild size="sm"><a href="/dashboard/create-post">Create a post</a></Button>}
         </div>
       )}
@@ -219,6 +252,7 @@ export default function ConnectedAccountsPage() {
                       onClick={() => {
                         setTokenModalProvider(provider);
                         setTokenInput("");
+                        setPageIdInput("");
                       }}
                       className="h-8 text-xs font-medium rounded-xl border-border/80"
                       aria-label={`Advanced token connection for ${provider.name}`} title="Advanced token connection"
@@ -233,6 +267,11 @@ export default function ConnectedAccountsPage() {
                   <p className="text-xs text-muted-foreground leading-relaxed">
                     {provider.description}
                   </p>
+                  {oauthConfigured[provider.id] === false && (
+                    <p className="text-[11px] rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-1.5 text-amber-600 dark:text-amber-400">
+                      1-click OAuth is not configured on this server yet — click <strong>Token</strong> to connect directly with an access token.
+                    </p>
+                  )}
 
                   {/* Linked accounts list */}
                   {linked.length > 0 ? (
@@ -350,18 +389,45 @@ export default function ConnectedAccountsPage() {
                 <>
                   <p className="font-medium text-foreground">Google OAuth Playground &amp; Access Token:</p>
                   <p>
-                    Paste either your raw access token (starting with <code className="text-indigo-600 dark:text-indigo-400 font-mono">ya29...</code>) or the full JSON response from Google OAuth 2.0 Playground. SocialSync automatically parses token expiration and refreshes active sessions.
+                    Paste either your raw access token (starting with <code className="text-indigo-600 dark:text-indigo-400 font-mono">ya29...</code>) or the full JSON response from Google OAuth 2.0 Playground. SocialSync automatically detects all your YouTube channels and refreshes active sessions.
+                  </p>
+                </>
+              ) : tokenModalProvider.id === "instagram" ? (
+                <>
+                  <p className="font-medium text-foreground">Instagram Graph / Business Token:</p>
+                  <p>
+                    Paste a Meta User Token (<code className="font-mono">instagram_content_publish</code>), a linked Facebook Page Access Token, or an Instagram Business Login token (<code className="font-mono">graph.instagram.com</code>).
+                  </p>
+                </>
+              ) : tokenModalProvider.id === "facebook" ? (
+                <>
+                  <p className="font-medium text-foreground">Facebook Page / User Token:</p>
+                  <p>
+                    Paste a Facebook Page Access Token directly or a User Access Token with <code className="font-mono">pages_manage_posts</code> — all managed Pages will be connected automatically.
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="font-medium text-foreground">Official Platform Token:</p>
+                  <p className="font-medium text-foreground">Official LinkedIn Token:</p>
                   <p>
-                    Paste your official Meta System User token, Page Access token, or LinkedIn developer bearer token. SocialSync will automatically inspect, verify credentials, and store your account profile.
+                    Paste your LinkedIn OAuth 2.0 bearer token (<code className="font-mono">w_member_social</code>). SocialSync validates and connects your member profile automatically.
                   </p>
                 </>
               )}
             </div>
+
+            {(tokenModalProvider.id === "facebook" || tokenModalProvider.id === "instagram") && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">Specific Page ID (optional)</label>
+                <input
+                  type="text"
+                  value={pageIdInput}
+                  onChange={(e) => setPageIdInput(e.target.value)}
+                  placeholder="Leave blank to auto-detect Pages"
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+                />
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-foreground">Access Token / JSON</label>

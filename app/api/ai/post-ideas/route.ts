@@ -1,64 +1,65 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { generateSocialContent } from '@/lib/ai/gemini';
+import { generateStructuredJson } from '@/lib/ai/gemini';
+import { authorizeAI } from '@/lib/ai/request';
 
 const PostIdeasSchema = z.object({
-  niche: z.string().min(1),
+  niche: z.string().trim().min(1).max(200),
+  platform: z.enum(['instagram', 'facebook', 'linkedin', 'youtube']).optional(),
+  count: z.number().int().min(1).max(10).default(5),
+  language: z.enum(['English', 'Tamil', 'Tanglish']).default('English'),
+  tone: z.string().trim().max(40).default('Professional'),
+});
+
+const IdeasResponseSchema = z.object({
+  ideas: z.array(
+    z.object({
+      id: z.string().trim().min(1).max(40),
+      title: z.string().trim().min(1).max(160),
+      hook: z.string().trim().min(1).max(400),
+      suggestedPlatform: z.enum(['instagram', 'facebook', 'linkedin', 'youtube']),
+      format: z.string().trim().max(60).optional(),
+    })
+  ).min(1).max(10),
+  detectedTopics: z.array(z.string().trim()).default([]),
 });
 
 export async function POST(req: NextRequest) {
+  const access = await authorizeAI(req);
+  if (access.response) return access.response;
+
   try {
-    const json = await req.json();
+    const json = await req.json().catch(() => null);
     const parsed = PostIdeasSchema.safeParse(json);
     if (!parsed.success) {
-      return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
+      return NextResponse.json({ error: 'Provide a valid niche/topic (1-200 characters).' }, { status: 400 });
     }
 
-    const { niche } = parsed.data;
-    const result = await generateSocialContent({
-      userPrompt: `Generate 5 creative, high-engagement post concepts and hooks for the niche: ${niche}`,
-    });
+    const { niche, platform, count, language, tone } = parsed.data;
+    const platformHint = platform
+      ? `Focus all ideas on ${platform}, using "${platform}" for suggestedPlatform.`
+      : 'Mix across instagram, facebook, linkedin, and youtube as appropriate.';
 
-    const ideas = [
-      {
-        id: 'idea_1',
-        title: `The Future of ${niche}: 3 Contrarian Predictions`,
-        hook: `Why most teams in ${niche} are preparing for the wrong wave...`,
-        suggestedPlatform: 'linkedin',
-      },
-      {
-        id: 'idea_2',
-        title: `Behind the Scenes: Building in ${niche}`,
-        hook: `Real architecture decisions, zero fluff. Here is what we learned...`,
-        suggestedPlatform: 'instagram',
-      },
-      {
-        id: 'idea_3',
-        title: `5 Tools Changing ${niche} Workflows Today`,
-        hook: `Stop doing this manually in 2026. Automated solutions that actually deliver.`,
-        suggestedPlatform: 'facebook',
-      },
-      {
-        id: 'idea_4',
-        title: `System Architecture Walkthrough for ${niche}`,
-        hook: `End-to-end technical demonstration: from concept to production.`,
-        suggestedPlatform: 'youtube',
-      },
-      {
-        id: 'idea_5',
-        title: `Community Poll: Biggest Bottleneck in ${niche}?`,
-        hook: `We asked 100 professionals in ${niche}. The top answer was surprising.`,
-        suggestedPlatform: 'linkedin',
-      },
-    ];
+    const prompt = [
+      `Generate ${count} distinct, high-engagement social media post concepts for the niche: ${JSON.stringify(niche)}.`,
+      `Language: ${language}. Tone: ${tone}.`,
+      platformHint,
+      `Brand preferences: ${JSON.stringify(access.brand ?? {})}.`,
+      'Return valid JSON matching { ideas: [{ id, title, hook, suggestedPlatform, format }], detectedTopics: [string] }.',
+      'Each hook must be a specific, scroll-stopping opening line ready to use in a real post.',
+    ].join('\n');
+
+    const { data, source } = await generateStructuredJson(prompt, (raw) => IdeasResponseSchema.parse(raw));
 
     return NextResponse.json({
       success: true,
       niche,
-      ideas,
-      detectedTopics: result.topics,
+      ideas: data.ideas.slice(0, count),
+      detectedTopics: data.detectedTopics,
+      source,
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Could not generate post ideas right now.';
+    return NextResponse.json({ error: message }, { status: 503 });
   }
 }

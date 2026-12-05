@@ -11,7 +11,9 @@ const ConfigSchema = z.object({
   apiKey: z.string().trim().optional(),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const user = await getSessionUser(req);
+  if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
   const config = await getOpenWaConfig();
   return NextResponse.json({
     apiUrl: config.apiUrl,

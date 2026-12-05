@@ -17,6 +17,14 @@ import {
   X,
   ArrowRight,
   MessageSquare,
+  ShieldCheck,
+  KeyRound,
+  Activity,
+  Images,
+  FilePenLine,
+  Clock3,
+  CircleCheck,
+  CalendarRange,
 } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 
@@ -34,10 +42,12 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
   const router = useRouter();
   const { theme, setTheme } = useTheme();
   const [query, setQuery] = React.useState("");
+  const [selectedIndex, setSelectedIndex] = React.useState(0);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     if (isOpen) {
+      setSelectedIndex(0);
       setTimeout(() => inputRef.current?.focus(), 50);
     } else {
       setQuery("");
@@ -123,9 +133,73 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
     {
       id: "whatsapp",
       title: "WhatsApp Dispatcher",
-      description: "Manage direct messaging automation",
+      description: "Manage direct messaging & media delivery via OpenWA",
       icon: MessageSquare,
       url: "/dashboard/whatsapp",
+      category: "Navigation",
+    },
+    {
+      id: "media",
+      title: "Media Library",
+      description: "Browse, convert & attach uploaded photos and videos",
+      icon: Images,
+      url: "/dashboard/media",
+      category: "Navigation",
+    },
+    {
+      id: "approvals",
+      title: "Approval Center (Mode B)",
+      description: "Review and approve pending posts before broadcast",
+      icon: ShieldCheck,
+      url: "/dashboard/approvals",
+      category: "Navigation",
+    },
+    {
+      id: "scheduled",
+      title: "Scheduled Posts",
+      description: "Manage upcoming timed releases",
+      icon: CalendarRange,
+      url: "/dashboard/scheduled",
+      category: "Navigation",
+    },
+    {
+      id: "queue",
+      title: "Post Queue",
+      description: "Inspect active and queued publishing jobs",
+      icon: Clock3,
+      url: "/dashboard/queue",
+      category: "Navigation",
+    },
+    {
+      id: "published",
+      title: "Published Posts",
+      description: "Browse live published campaigns and permalinks",
+      icon: CircleCheck,
+      url: "/dashboard/published",
+      category: "Navigation",
+    },
+    {
+      id: "drafts",
+      title: "Saved Drafts",
+      description: "Continue editing saved multi-platform drafts",
+      icon: FilePenLine,
+      url: "/dashboard/drafts",
+      category: "Navigation",
+    },
+    {
+      id: "automation",
+      title: "Automation Rules",
+      description: "Configure auto-upload workflows and webhooks",
+      icon: Activity,
+      url: "/dashboard/automation",
+      category: "Navigation",
+    },
+    {
+      id: "search",
+      title: "Search Workspace",
+      description: "Search across saved posts and media assets",
+      icon: Search,
+      url: "/dashboard/search",
       category: "Navigation",
     },
     {
@@ -144,6 +218,14 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
       url: "/dashboard/profile",
       category: "Settings",
     },
+    {
+      id: "security",
+      title: "Security & Data Management",
+      description: "Token vault controls and permanent workspace purge",
+      icon: KeyRound,
+      url: "/dashboard/security",
+      category: "Settings",
+    },
   ];
 
   const filtered = items.filter(
@@ -152,7 +234,13 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
       item.description.toLowerCase().includes(query.toLowerCase())
   );
 
+  React.useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
   if (!isOpen) return null;
+
+  const activeIndex = filtered.length > 0 ? Math.min(selectedIndex, filtered.length - 1) : 0;
 
   const handleSelect = (item: CommandItem) => {
     onClose();
@@ -160,6 +248,21 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
       item.action();
     } else if (item.url) {
       router.push(item.url);
+    }
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!filtered.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setSelectedIndex((prev) => (prev + 1) % filtered.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setSelectedIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const target = filtered[activeIndex];
+      if (target) handleSelect(target);
     }
   };
 
@@ -177,6 +280,7 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleInputKeyDown}
             placeholder="Type a command or search workspace..."
             className="w-full bg-transparent text-sm font-medium text-foreground outline-none placeholder:text-muted-foreground"
           />
@@ -201,14 +305,18 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
               No results found for &ldquo;{query}&rdquo;
             </div>
           ) : (
-            filtered.map((item) => {
+            filtered.map((item, idx) => {
               const Icon = item.icon;
+              const isSelected = idx === activeIndex;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => handleSelect(item)}
-                  className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left hover:bg-muted/80 focus:bg-indigo-500/10 transition-colors group"
+                  className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left transition-colors group ${
+                    isSelected ? "bg-indigo-500/10" : "hover:bg-muted/80"
+                  }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="h-8 w-8 rounded-lg bg-indigo-500/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">

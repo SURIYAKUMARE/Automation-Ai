@@ -1,4 +1,4 @@
-import { PlatformAdapter, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
+import { PlatformAdapter, OAuthAccountOption, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
 import { getYouTubeOAuthConfig } from '@/lib/auth/google-config';
 
 const youtubeScopes = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly'];
@@ -59,38 +59,40 @@ export class YouTubeAdapter implements PlatformAdapter {
     // Retrieve YouTube channel details
     const channelRes = await fetch(
       'https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails&mine=true',
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }
+      { headers: { Authorization: `Bearer ${accessToken}` } }
     );
 
-    let channelId = 'unknown';
-    let channelTitle = 'YouTube Creator';
-    let avatarUrl: string | undefined;
+    const channels: OAuthAccountOption[] = [];
+    const grantedScopes = (tokenData.scope || '').split(/\s+/);
+    if (!youtubeScopes.every((scope) => grantedScopes.includes(scope))) {
+      throw new Error('Required YouTube permissions were not granted');
+    }
 
     if (channelRes.ok) {
       const channelData = await channelRes.json();
-      if (channelData.items && channelData.items.length > 0) {
-        const item = channelData.items[0];
-        channelId = item.id;
-        channelTitle = item.snippet?.title || 'YouTube Channel';
-        avatarUrl = item.snippet?.thumbnails?.default?.url;
+      for (const item of channelData.items || []) {
+        if (!item?.id) continue;
+        const channelTitle = item.snippet?.title || 'YouTube Channel';
+        channels.push({
+          accessToken,
+          refreshToken,
+          expiresInSeconds: tokenData.expires_in,
+          externalAccountId: item.id,
+          accountName: channelTitle,
+          accountHandle: item.snippet?.customUrl || `@${channelTitle.replace(/\s+/g, '').toLowerCase()}`,
+          avatarUrl: item.snippet?.thumbnails?.default?.url,
+          grantedScopes,
+          rawMetadata: { channelId: item.id, channelTitle },
+        });
       }
     }
 
-    if (channelId === 'unknown') throw new Error('A YouTube channel is required to connect this account');
-    const grantedScopes = (tokenData.scope || '').split(/\s+/);
-    if (!youtubeScopes.every((scope) => grantedScopes.includes(scope))) throw new Error('Required YouTube permissions were not granted');
+    if (channels.length === 0) throw new Error('A YouTube channel is required to connect this account');
+
+    const [primary, ...additionalAccounts] = channels;
     return {
-      accessToken,
-      refreshToken,
-      expiresInSeconds: tokenData.expires_in,
-      externalAccountId: channelId,
-      accountName: channelTitle,
-      accountHandle: `@${channelTitle.replace(/\s+/g, '').toLowerCase()}`,
-      avatarUrl,
-      grantedScopes,
-      rawMetadata: { channelId, channelTitle },
+      ...primary,
+      ...(additionalAccounts.length ? { additionalAccounts } : {}),
     };
   }
 
@@ -128,9 +130,7 @@ export class YouTubeAdapter implements PlatformAdapter {
     try {
       const res = await fetch(
         'https://www.googleapis.com/youtube/v3/channels?part=id&mine=true',
-        {
-          headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000),
-        }
+        { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) }
       );
       if (!res.ok) return false;
       const data = await res.json();
@@ -140,83 +140,78 @@ export class YouTubeAdapter implements PlatformAdapter {
     }
   }
 
+  private async initializeUpload(
+    accessToken: string,
+    videoTitle: string,
+    videoDescription: string,
+    tags: string[],
+    privacyStatus: 'private' | 'unlisted' | 'public',
+    contentType: string
+  ) {
+    return fetch(
+      'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': contentType,
+        },
+        body: JSON.stringify({
+          snippet: {
+            title: videoTitle,
+            description: videoDescription,
+            tags: tags.length > 0 ? tags : ['SocialSyncAI', 'Automation'],
+            categoryId: '28',
+          },
+          status: {
+            privacyStatus,
+            selfDeclaredMadeForKids: false,
+          },
+        }),
+      }
+    );
+  }
+
   async publish(request: PublishRequest): Promise<PublishResult> {
-    const { text, title, mediaUrl, mediaType, tags = [], accessToken } = request;
+    const { text, title, mediaUrl, mediaType, mediaMimeType, mediaItems, tags = [], accessToken } = request;
+    const effectiveUrl = mediaItems?.[0]?.url || mediaUrl;
+    const effectiveType = mediaItems?.[0]?.type || mediaType;
+    const uploadMime = mediaItems?.[0]?.mimeType || mediaMimeType || 'video/mp4';
 
     if (!accessToken) {
       return {
         success: false,
         errorCode: 'MISSING_ACCESS_TOKEN',
-        errorMessage: 'No access token available for YouTube publishing. Please connect your YouTube account in the Authentication tab.',
-        actionRequired: 'Connect or reauthorize your YouTube account in Authentication tab.',
+        errorMessage: 'No access token available for YouTube publishing. Please connect your YouTube account in Social Accounts.',
+        actionRequired: 'Connect or reauthorize your YouTube account in Social Accounts.',
       };
     }
 
-    if (mediaType !== 'video' || !mediaUrl) {
+    if (effectiveType !== 'video' || !effectiveUrl) {
       return {
         success: false,
         errorCode: 'YOUTUBE_REQUIRES_VIDEO',
         errorMessage: 'YouTube publishing requires a valid video asset. Static images cannot be uploaded to YouTube directly.',
-        actionRequired: 'Please attach a video file (MP4, MOV, WEBM) to publish to YouTube.',
+        actionRequired: 'Please attach a video file (MP4, MOV, WEBM) or convert your images to a slideshow video to publish to YouTube.',
       };
     }
 
     try {
-      // 1. Fetch video metadata
       const videoTitle = (title || text.split('\n')[0] || 'SocialSync AI Video').substring(0, 100);
       const videoDescription = `${text}\n\nPublished automatically via SocialSync AI.`;
+      const requestedPrivacy = request.youtubePrivacy || 'public';
 
-      // 2. Initialize Resumable Upload Session
-      let actualInitRes = await fetch(
-        'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json; charset=UTF-8',
-            'X-Upload-Content-Type': 'video/mp4',
-          },
-          body: JSON.stringify({
-            snippet: {
-              title: videoTitle,
-              description: videoDescription,
-              tags: tags.length > 0 ? tags : ['SocialSyncAI', 'Automation'],
-              categoryId: '28', // Science & Technology
-            },
-            status: {
-              privacyStatus: request.youtubePrivacy || 'public',
-              selfDeclaredMadeForKids: false,
-            },
-          }),
-        }
-      );
+      let actualInitRes = await this.initializeUpload(accessToken, videoTitle, videoDescription, tags, requestedPrivacy, uploadMime);
 
-      // If developer/testing Google Cloud project rejects public upload (403), automatically fallback to unlisted
-      if (actualInitRes.status === 403 && (!request.youtubePrivacy || request.youtubePrivacy === 'public')) {
-        console.warn('[YouTubeAdapter] Public upload initialization returned 403. Retrying with unlisted privacy for unverified app compatibility...');
-        actualInitRes = await fetch(
-          'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              'Content-Type': 'application/json; charset=UTF-8',
-              'X-Upload-Content-Type': 'video/mp4',
-            },
-            body: JSON.stringify({
-              snippet: {
-                title: videoTitle,
-                description: videoDescription,
-                tags: tags.length > 0 ? tags : ['SocialSyncAI', 'Automation'],
-                categoryId: '28',
-              },
-              status: {
-                privacyStatus: 'unlisted',
-                selfDeclaredMadeForKids: false,
-              },
-            }),
-          }
-        );
+      if (actualInitRes.status === 403 && requestedPrivacy === 'public') {
+        console.warn('[YouTubeAdapter] Public upload returned 403. Retrying with unlisted privacy for unverified app compatibility...');
+        actualInitRes = await this.initializeUpload(accessToken, videoTitle, videoDescription, tags, 'unlisted', uploadMime);
+      }
+
+      if (actualInitRes.status === 403 && requestedPrivacy !== 'private') {
+        console.warn('[YouTubeAdapter] Unlisted upload returned 403. Retrying with private privacy for restricted API project...');
+        actualInitRes = await this.initializeUpload(accessToken, videoTitle, videoDescription, tags, 'private', uploadMime);
       }
 
       if (!actualInitRes.ok) {
@@ -232,7 +227,7 @@ export class YouTubeAdapter implements PlatformAdapter {
           actionRequired: isAuthErr
             ? 'Go to Social Accounts, reconnect YouTube with a fresh token, and click Retry on this post.'
             : actualInitRes.status === 403
-              ? (googleReason ? `YouTube rejected upload (${googleReason}). Set video privacy to Unlisted or Private.` : 'YouTube upload rejected (403). Check quota and video privacy in Google Cloud Console.')
+              ? (googleReason ? `YouTube rejected upload (${googleReason}). Set video privacy to Private.` : 'YouTube upload rejected (403). Check quota and video privacy in Google Cloud Console.')
               : undefined,
           rawResponse: errJson,
         };
@@ -247,8 +242,7 @@ export class YouTubeAdapter implements PlatformAdapter {
         };
       }
 
-      // 3. Stream video file buffer to uploadUrl
-      const videoFileRes = await fetch(mediaUrl, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
+      const videoFileRes = await fetch(effectiveUrl, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
       if (!videoFileRes.ok) {
         return {
           success: false,
@@ -263,7 +257,7 @@ export class YouTubeAdapter implements PlatformAdapter {
         redirect: 'follow',
         signal: AbortSignal.timeout(120_000),
         headers: {
-          'Content-Type': 'video/mp4',
+          'Content-Type': uploadMime,
           'Content-Length': videoBuffer.byteLength.toString(),
         },
         body: videoBuffer,
@@ -284,8 +278,12 @@ export class YouTubeAdapter implements PlatformAdapter {
       const externalPostUrl = videoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}` : undefined;
       const status = uploadData.status?.uploadStatus;
       if (['failed', 'rejected', 'deleted'].includes(status)) {
-        return { success: false, externalPostId: videoId, externalPostUrl,
-          errorMessage: 'YouTube rejected or removed this upload. Review the video in YouTube Studio.' };
+        return {
+          success: false,
+          externalPostId: videoId,
+          externalPostUrl,
+          errorMessage: 'YouTube rejected or removed this upload. Review the video in YouTube Studio.',
+        };
       }
 
       return {

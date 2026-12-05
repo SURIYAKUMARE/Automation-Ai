@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { RATHINAM_BRAND_PRESET } from "@/lib/branding/rathinam";
 
 const emptyProfile = { full_name: "", email: "", organization: "", timezone: "UTC" };
 const emptyBrand = { voice: "", audience: "", keywords: "" };
@@ -70,7 +72,30 @@ export default function SettingsPage() {
         </form>
       </CardContent>
     </Card>
-    <Card><CardHeader><CardTitle className="text-base">Brand voice</CardTitle></CardHeader>
+    <Card><CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle className="text-base">Brand voice</CardTitle>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={loading || !!saving}
+          onClick={() => {
+            setProfile((curr) => ({
+              ...curr,
+              organization: RATHINAM_BRAND_PRESET.organization,
+              timezone: RATHINAM_BRAND_PRESET.timezone,
+            }));
+            setBrand({
+              voice: RATHINAM_BRAND_PRESET.voice,
+              audience: RATHINAM_BRAND_PRESET.audience,
+              keywords: RATHINAM_BRAND_PRESET.keywords,
+            });
+            toast.success("Loaded Rathinam Technical Campus brand preset. Save Profile and Save Brand Voice to store.");
+          }}
+        >
+          Apply Rathinam Technical Campus Preset
+        </Button>
+      </CardHeader>
       <CardContent>
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void save("brand-profile"); }}>
           <p className="text-sm text-muted-foreground">Gemini will use these preferences when generating captions and content plans.</p>
@@ -78,6 +103,12 @@ export default function SettingsPage() {
             <label key={key} className="block text-sm">{label}<Input value={brand[key]} maxLength={500} onChange={(event) => setBrand({ ...brand, [key]: event.target.value })} /></label>)}
           <Button type="submit" disabled={loading || !!saving}>Save brand voice</Button>
         </form>
+      </CardContent>
+    </Card>
+    <Card><CardHeader><CardTitle className="text-base">Security &amp; data management</CardTitle></CardHeader>
+      <CardContent className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">Manage OAuth token vault policies, audit security posture, or permanently purge your workspace data.</p>
+        <Button asChild variant="outline"><Link href="/dashboard/security">Open Security &amp; Data</Link></Button>
       </CardContent>
     </Card>
   </div>;

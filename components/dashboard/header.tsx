@@ -71,7 +71,7 @@ export function Header({ user, openMenu }: { user: User; openMenu: () => void })
 
   return (
     <>
-      <header className="sticky top-0 z-20 border-b border-border bg-background">
+      <header className="sticky top-0 z-20 border-b border-border/80 bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70">
         <div className="flex h-14 min-w-0 items-center justify-between gap-3 px-4 sm:px-6">
           {/* Left: Mobile hamburger & Breadcrumb */}
           <div className="flex items-center gap-3 min-w-0">
@@ -209,6 +209,17 @@ export function Header({ user, openMenu }: { user: User; openMenu: () => void })
                 >
                   <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
                   Settings
+                </Link>
+                <Link
+                  href="/dashboard/security"
+                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-foreground hover:bg-muted transition-colors"
+                  onClick={(e) => {
+                    const panel = e.currentTarget.closest("details");
+                    if (panel) panel.open = false;
+                  }}
+                >
+                  <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
+                  Security &amp; Data
                 </Link>
                 <button
                   type="button"

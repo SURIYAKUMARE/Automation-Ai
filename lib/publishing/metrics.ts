@@ -7,16 +7,22 @@ function count(value: unknown): number | null {
   return Number.isSafeInteger(number) && number >= 0 ? number : null;
 }
 
-export async function getPostMetrics(userId: string) {
+export async function getPostMetrics(userId: string, forceRefresh = false) {
   const db = createAdminClient();
   const { data, error } = await db.from('post_targets')
-    .select('id, platform, status, external_post_id, published_at, posts!inner(title,user_id), social_accounts(user_id,status,encrypted_access_token,granted_scopes)')
+    .select('id, platform, status, external_post_id, published_at, posts!inner(title,user_id), social_accounts(user_id,status,encrypted_access_token,granted_scopes,metadata)')
     .eq('posts.user_id', userId).in('status', ['published', 'failed', 'processing', 'reauthorization_required'])
     .order('updated_at', { ascending: false }).limit(20);
   if (error) throw error;
 
   return Promise.all(data.map(async (row) => {
-    const account = row.social_accounts as unknown as { user_id: string; status: string; encrypted_access_token: string; granted_scopes: string[] } | null;
+    const account = row.social_accounts as unknown as {
+      user_id: string;
+      status: string;
+      encrypted_access_token: string;
+      granted_scopes: string[];
+      metadata?: { apiHost?: string } | null;
+    } | null;
     const title = (row.posts as unknown as { title?: string })?.title || 'Untitled post';
     const base = { id: row.id, title, platform: row.platform, status: row.status, publishedAt: row.published_at };
     const empty = { reach: null, impressions: null, views: null, likes: null, comments: null, shares: null };
@@ -26,11 +32,13 @@ export async function getPostMetrics(userId: string) {
     if (row.platform === 'linkedin' && !account.granted_scopes?.includes('r_member_postAnalytics')) {
       return { ...base, metrics: empty, syncedAt: null };
     }
-    const { data: snapshot } = await db.from('analytics_snapshots').select('raw_api_data,synced_at')
-      .eq('user_id', userId).eq('post_target_id', row.id)
-      .gte('synced_at', new Date(Date.now() - 15 * 60_000).toISOString())
-      .order('synced_at', { ascending: false }).limit(1).maybeSingle();
-    if (snapshot) return { ...base, metrics: { ...empty, ...snapshot.raw_api_data }, syncedAt: snapshot.synced_at };
+    if (!forceRefresh) {
+      const { data: snapshot } = await db.from('analytics_snapshots').select('raw_api_data,synced_at')
+        .eq('user_id', userId).eq('post_target_id', row.id)
+        .gte('synced_at', new Date(Date.now() - 15 * 60_000).toISOString())
+        .order('synced_at', { ascending: false }).limit(1).maybeSingle();
+      if (snapshot) return { ...base, metrics: { ...empty, ...snapshot.raw_api_data }, syncedAt: snapshot.synced_at };
+    }
     try {
       const token = decryptToken(account.encrypted_access_token);
       if (row.platform === 'linkedin') {
@@ -52,8 +60,11 @@ export async function getPostMetrics(userId: string) {
         return save({ ...empty, ...Object.fromEntries(entries) });
       }
       const version = process.env.META_GRAPH_VERSION || 'v23.0';
+      const metaHost = row.platform === 'instagram' && account.metadata?.apiHost === 'graph.instagram.com'
+        ? 'https://graph.instagram.com'
+        : 'https://graph.facebook.com';
       const url = row.platform === 'youtube' ? new URL('https://www.googleapis.com/youtube/v3/videos') :
-        new URL('https://graph.facebook.com/' + version + '/' + encodeURIComponent(row.external_post_id));
+        new URL(metaHost + '/' + version + '/' + encodeURIComponent(row.external_post_id));
       if (row.platform === 'youtube') {
         url.searchParams.set('part', 'statistics');
         url.searchParams.set('id', row.external_post_id);

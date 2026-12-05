@@ -1,0 +1,258 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const path = require('node:path');
+const fs = require('node:fs');
+const ts = require('typescript');
+
+const repoRoot = path.resolve(__dirname, '../..');
+const tsCache = new Map();
+
+function loadTs(filePath) {
+  const abs = path.isAbsolute(filePath) ? filePath : path.resolve(repoRoot, filePath);
+  if (tsCache.has(abs)) return tsCache.get(abs).exports;
+  const mod = new Module(abs);
+  tsCache.set(abs, mod);
+  const source = fs.readFileSync(abs, 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    fileName: abs,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  });
+  const localRequire = (spec) => {
+    let resolved = spec;
+    if (spec.startsWith('@/')) resolved = path.join(repoRoot, spec.slice(2));
+    else if (spec.startsWith('.')) resolved = path.resolve(path.dirname(abs), spec);
+    if (fs.existsSync(resolved + '.ts')) return loadTs(resolved + '.ts');
+    if (fs.existsSync(path.join(resolved, 'index.ts'))) return loadTs(path.join(resolved, 'index.ts'));
+    return mod.require(spec);
+  };
+  const fn = new Function('exports', 'require', 'module', '__filename', '__dirname', outputText);
+  fn(mod.exports, localRequire, mod, abs, path.dirname(abs));
+  return mod.exports;
+}
+
+const { InstagramAdapter } = loadTs('integrations/instagram/instagram.adapter.ts');
+const { FacebookAdapter } = loadTs('integrations/facebook/facebook.adapter.ts');
+const { LinkedInAdapter } = loadTs('integrations/linkedin/linkedin.adapter.ts');
+const { YouTubeAdapter } = loadTs('integrations/youtube/youtube.adapter.ts');
+const { mediaCompatibilityError } = loadTs('lib/publishing/compatibility.ts');
+
+test('InstagramAdapter publishes 2-photo carousel containers and returns permalink', async (t) => {
+  let itemCount = 0;
+  let carouselChildren = null;
+  let carouselType = null;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const u = new URL(url);
+
+    if (u.pathname.endsWith('/media') && (options?.method || 'GET') === 'POST') {
+      const params = new URLSearchParams(String(options.body));
+      if (params.get('is_carousel_item') === 'true') {
+        itemCount++;
+        return Response.json({ id: `child_${itemCount}` });
+      }
+      carouselType = params.get('media_type');
+      carouselChildren = params.get('children');
+      return Response.json({ id: 'parent_carousel_1' });
+    }
+    if (u.pathname.endsWith('/media_publish')) {
+      return Response.json({ id: 'ig_media_999' });
+    }
+    if (u.searchParams.get('fields') === 'status_code,status' || u.searchParams.get('fields') === 'status_code') {
+      return Response.json({ status_code: 'FINISHED' });
+    }
+    if (u.searchParams.get('fields') === 'permalink') {
+      return Response.json({ permalink: 'https://www.instagram.com/p/CAROUSEL123/' });
+    }
+    return Response.json({});
+  });
+
+  const adapter = new InstagramAdapter();
+  const result = await adapter.publish({
+    accessToken: 'meta-token',
+    accountId: '17841400000',
+    text: 'Slide 1 and 2 carousel test',
+    mediaUrl: 'https://cdn.example/1.jpg',
+    mediaType: 'image',
+    mediaItems: [
+      { url: 'https://cdn.example/1.jpg', type: 'image' },
+      { url: 'https://cdn.example/2.jpg', type: 'image' },
+    ],
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.externalPostId, 'ig_media_999');
+  assert.equal(result.externalPostUrl, 'https://www.instagram.com/p/CAROUSEL123/');
+  assert.equal(itemCount, 2);
+  assert.equal(carouselType, 'CAROUSEL');
+  assert.equal(carouselChildren, 'child_1,child_2');
+});
+
+test('InstagramAdapter maps Meta error code 190 to _401 and routes to graph.instagram.com', async (t) => {
+  const hosts = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    hosts.push(new URL(url).host);
+    return Response.json({ error: { code: 190, message: 'Invalid OAuth access token' } }, { status: 400 });
+  });
+
+  const result = await new InstagramAdapter().publish({
+    accessToken: 'expired-ig-token',
+    accountId: '17841400000',
+    text: 'Hello IG',
+    mediaUrl: 'https://cdn.example/1.jpg',
+    mediaType: 'image',
+    metadata: { apiHost: 'graph.instagram.com' },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.errorCode, 'IG_CONTAINER_FAILED_401');
+  assert.deepEqual(hosts, ['graph.instagram.com']);
+});
+
+test('FacebookAdapter uploads unpublished photos and creates a multi-photo feed post', async (t) => {
+  let photoUploadIndex = 0;
+  let feedParams = null;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/photos')) {
+      photoUploadIndex++;
+      const params = new URLSearchParams(String(options.body));
+      assert.equal(params.get('published'), 'false');
+      return Response.json({ id: `fb_photo_${photoUploadIndex}` });
+    }
+    if (u.pathname.endsWith('/feed')) {
+      feedParams = new URLSearchParams(String(options.body));
+      return Response.json({ id: 'page_post_123' });
+    }
+    return Response.json({});
+  });
+
+  const result = await new FacebookAdapter().publish({
+    accessToken: 'page-token',
+    accountId: 'page_1',
+    text: 'Multi photo post',
+    mediaUrl: 'https://cdn.example/1.jpg',
+    mediaType: 'image',
+    mediaItems: [
+      { url: 'https://cdn.example/1.jpg', type: 'image' },
+      { url: 'https://cdn.example/2.jpg', type: 'image' },
+    ],
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.externalPostId, 'page_post_123');
+  assert.equal(photoUploadIndex, 2);
+  assert.deepEqual(JSON.parse(feedParams.get('attached_media[0]')), { media_fbid: 'fb_photo_1' });
+  assert.deepEqual(JSON.parse(feedParams.get('attached_media[1]')), { media_fbid: 'fb_photo_2' });
+});
+
+test('LinkedInAdapter publishes multiImage payload via /rest/images + /rest/posts', async (t) => {
+  let imgCounter = 0;
+  let postBody = null;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const u = new URL(url);
+    if (u.hostname === 'cdn.example') {
+      return new Response(Buffer.from('JPEGDATA'), { headers: { 'content-type': 'image/jpeg' } });
+    }
+    if (u.pathname === '/rest/images' && u.searchParams.get('action') === 'initializeUpload') {
+      imgCounter++;
+      return Response.json({
+        value: {
+          uploadUrl: `https://upload.linkedin.test/put/${imgCounter}`,
+          image: `urn:li:image:img_${imgCounter}`,
+        },
+      });
+    }
+    if (u.hostname === 'upload.linkedin.test') {
+      return new Response(null, { status: 201 });
+    }
+    if (u.pathname === '/rest/posts') {
+      postBody = JSON.parse(options.body);
+      return new Response(null, { status: 201, headers: { 'x-restli-id': 'urn:li:share:999' } });
+    }
+    return Response.json({});
+  });
+
+  const result = await new LinkedInAdapter().publish({
+    accessToken: 'li-token',
+    accountId: 'member_1',
+    text: 'LinkedIn multi-photo carousel',
+    mediaItems: [
+      { url: 'https://cdn.example/1.jpg', type: 'image' },
+      { url: 'https://cdn.example/2.jpg', type: 'image' },
+    ],
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.externalPostId, 'urn:li:share:999');
+  assert.equal(imgCounter, 2);
+  assert.equal(postBody.content.multiImage.images.length, 2);
+  assert.deepEqual(
+    postBody.content.multiImage.images.map((i) => i.id),
+    ['urn:li:image:img_1', 'urn:li:image:img_2']
+  );
+});
+
+test('YouTubeAdapter falls back from public/unlisted to private when unverified API project rejects', async (t) => {
+  const privacies = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const u = new URL(url);
+    if (u.hostname === 'cdn.example') {
+      return new Response(Buffer.from('MP4VIDEO'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+    }
+    if (u.pathname === '/upload/youtube/v3/videos') {
+      const meta = JSON.parse(options.body);
+      privacies.push(meta.status.privacyStatus);
+      if (meta.status.privacyStatus !== 'private') {
+        return Response.json({ error: { message: 'The request metadata specifies an invalid or restricted setting' } }, { status: 403 });
+      }
+      return new Response(null, { status: 200, headers: { location: 'https://upload.youtube.test/session1' } });
+    }
+    if (u.hostname === 'upload.youtube.test') {
+      return Response.json({ id: 'yt_vid_123' });
+    }
+    return Response.json({});
+  });
+
+  const result = await new YouTubeAdapter().publish({
+    accessToken: 'yt-token',
+    accountId: 'ch_1',
+    title: 'My Video',
+    text: 'Description',
+    youtubePrivacy: 'public',
+    mediaUrl: 'https://cdn.example/video.mp4',
+    mediaType: 'video',
+    mediaMimeType: 'video/mp4',
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.processing, true);
+  assert.equal(result.externalPostId, 'yt_vid_123');
+  assert.deepEqual(privacies, ['public', 'unlisted', 'private']);
+});
+
+test('mediaCompatibilityError enforces multi-image limits cleanly across platforms', () => {
+  const validPhotos = [
+    { mime_type: 'image/jpeg', media_type: 'image', width: 1080, height: 1080 },
+    { mime_type: 'image/png', media_type: 'image', width: 1080, height: 1350 },
+  ];
+
+  assert.equal(mediaCompatibilityError('instagram', validPhotos), null);
+  assert.equal(mediaCompatibilityError('facebook', validPhotos), null);
+  assert.equal(mediaCompatibilityError('linkedin', validPhotos), null);
+  assert.ok(mediaCompatibilityError('youtube', validPhotos)?.includes('YouTube requires a video'));
+
+  const elevenPhotos = Array.from({ length: 11 }, () => validPhotos[0]);
+  assert.ok(mediaCompatibilityError('instagram', elevenPhotos)?.includes('at most 10'));
+  assert.ok(mediaCompatibilityError('facebook', elevenPhotos)?.includes('at most 10'));
+  assert.ok(mediaCompatibilityError('linkedin', elevenPhotos)?.includes('at most 10'));
+
+  const mixed = [
+    validPhotos[0],
+    { mime_type: 'video/mp4', media_type: 'video', width: 1920, height: 1080, video_codec: 'h264' },
+  ];
+  assert.ok(mediaCompatibilityError('instagram', mixed)?.includes('only support photos'));
+});
