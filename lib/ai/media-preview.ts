@@ -1,6 +1,6 @@
-const photoBudget = 3_800_000;
-const frameBudget = 500_000;
-const samplePoints = [0.1, 0.35, 0.65, 0.88];
+const photoBudget = 900_000;
+const frameBudget = 250_000;
+const samplePoints = [0.15, 0.5, 0.85];
 
 function makeImagePreview(source: CanvasImageSource, width: number, height: number, size: number, budget: number) {
   if (!width || !height) throw new Error('The selected file has no readable image');
@@ -107,4 +107,34 @@ export async function prepareMediaPreview(file: Blob, isVideo = file.type.starts
     }
     URL.revokeObjectURL(url);
   }
+}
+
+export async function prepareMultiImagePreviews(files: Blob[]) {
+  const capped = files.slice(0, 10);
+  const budget = Math.min(900_000, Math.floor(4_200_000 / Math.max(1, capped.length)));
+  const mediaItems: { mediaBase64: string; mimeType: 'image/jpeg' }[] = [];
+
+  for (const file of capped) {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      mediaItems.push({
+        mediaBase64: makeImagePreview(image, image.naturalWidth, image.naturalHeight, capped.length > 1 ? 1400 : 2400, budget),
+        mimeType: 'image/jpeg',
+      });
+    } catch (err) {
+      console.warn('Could not decode carousel photo preview in browser:', err);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  return {
+    mediaItems,
+    mediaBase64: mediaItems[0]?.mediaBase64,
+    mimeType: 'image/jpeg' as const,
+    isMediaVideo: false as const,
+  };
 }

@@ -81,6 +81,7 @@ async function generateOpenAIJson(
 interface GenerateOptions {
   mediaFrames?: Buffer[];
   mediaBuffer?: Buffer;
+  mediaItems?: { buffer: Buffer; mimeType: string }[];
   mimeType?: string;
   userPrompt?: string;
   language?: SupportedLanguage;
@@ -103,11 +104,16 @@ function collectKeys(single?: string, multiple?: string): string[] {
   return Array.from(new Set(raw));
 }
 
-async function generateJson<T>(prompt: string, validate: (value: unknown) => T, parts: Part[] = [], responseSchema?: ResponseSchema) {
+export async function generateStructuredJson<T>(
+  prompt: string,
+  validate: (value: unknown) => T,
+  parts: Part[] = [],
+  responseSchema?: ResponseSchema,
+) {
   const geminiKeys = collectKeys(process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEYS);
   const openAIKeys = collectKeys(process.env.OPENAI_API_KEY, process.env.OPENAI_API_KEYS);
-  const deadline = Date.now() + 45_000;
-  const geminiDeadline = openAIKeys.length ? deadline - 15_000 : deadline;
+  const deadline = Date.now() + 50_000;
+  const geminiDeadline = openAIKeys.length ? deadline - 10_000 : deadline;
   const configuredModels = process.env.GEMINI_MODELS
     ? process.env.GEMINI_MODELS.split(',').map((model) => model.trim()).filter(Boolean)
     : [];
@@ -131,7 +137,7 @@ async function generateJson<T>(prompt: string, validate: (value: unknown) => T, 
       try {
         const gemini = client.getGenerativeModel({
           model, generationConfig: { responseMimeType: 'application/json', responseSchema, temperature: 0.7, maxOutputTokens: 8192 },
-        }, { timeout: Math.min(timeLeft, 12_000) });
+        }, { timeout: Math.min(timeLeft, 22_000) });
         const { response } = await gemini.generateContent([{ text: prompt }, ...parts]);
         let text = response.text().trim();
         if (text.startsWith('```')) {
@@ -174,16 +180,22 @@ async function generateJson<T>(prompt: string, validate: (value: unknown) => T, 
 }
 
 export async function generateSocialContent({
-  mediaBuffer, mimeType, mediaFrames = [], userPrompt = '', language = 'English', tone = 'Professional', isMediaVideo = false,
+  mediaBuffer, mediaItems = [], mimeType, mediaFrames = [], userPrompt = '', language = 'English', tone = 'Professional', isMediaVideo = false,
   targetPlatforms = ['instagram', 'facebook', 'linkedin', 'youtube'], brand, alternatives = false,
   captionLength = 'detailed', hashtagLimit = 10,
 }: GenerateOptions) {
-  const hasMedia = Boolean(mediaBuffer && mimeType) || mediaFrames.length > 0;
+  const resolvedImages = mediaItems.length > 0
+    ? mediaItems
+    : (mediaBuffer && mimeType ? [{ buffer: mediaBuffer, mimeType }] : []);
+  const hasMedia = resolvedImages.length > 0 || mediaFrames.length > 0;
+  const isCarousel = !isMediaVideo && resolvedImages.length > 1;
   const visualInstructions = hasMedia ? [
-    'The attached visuals are your PRIMARY factual source. Inspect every visible detail carefully: people, expressions, clothing, actions, setting, props, lighting, and ALL legible text (OCR on banners, shirts, badges, screens, posters, slides).',
+    'The attached visuals are the primary source. Inspect every visible detail carefully: people, expressions, clothing, actions, setting, props, lighting, and ALL legible text (OCR on banners, shirts, badges, screens, posters, slides).',
     'Name the exact visible subjects, events, or text observed in the visuals—never invent names, places, or facts that contradict what is shown.',
     isMediaVideo
       ? 'For video frames: trace the chronological progression from start to finish and highlight what happens in the clip.'
+      : isCarousel
+      ? `For this ${resolvedImages.length}-photo carousel: inspect all ${resolvedImages.length} slides in order and weave their story or highlights together naturally.`
       : 'For photo/poster: describe the moment, atmosphere, and key message captured in the image.',
     'Lead with a scroll-stopping hook tied directly to the most compelling visual detail. Avoid generic filler like "this image shows" or "in this video".',
     'Blend the creator context and brand preferences naturally when they complement the visuals.',
@@ -198,7 +210,7 @@ export async function generateSocialContent({
   const prompt = [
     'You are an elite social media copywriter. Write elaborate, highly accurate, platform-specific social copy for ' + targetPlatforms.join(', ') + ' in ' + language + ' with a ' + tone + ' tone.',
     'Tamil uses Tamil script. Tanglish uses Romanized Tamil.',
-    'Input type: ' + (isMediaVideo ? 'Chronological still frames from one video' : hasMedia ? 'Photo or poster' : 'Text context') + '.',
+    'Input type: ' + (isMediaVideo ? 'Chronological still frames from one video' : isCarousel ? `Multi-photo carousel (${resolvedImages.length} slides)` : hasMedia ? 'Photo or poster' : 'Text context') + '.',
     visualInstructions,
     'Target length: ' + length + '. Use up to ' + hashtagLimit + ' targeted, relevant hashtags. Include a compelling descriptive title of at most 100 characters.',
     'Platform rules: Instagram (hook + visual story + spacing + CTA + hashtags), LinkedIn (thought-leadership narrative + key takeaways + discussion question), Facebook (warm community story + share/comment CTA), YouTube (high-CTR title <=100 chars + detailed SEO description with highlights & search keywords), WhatsApp (bold *headline* + bullet summary + direct reply CTA).',
@@ -208,7 +220,7 @@ export async function generateSocialContent({
     'Creator Context: ' + JSON.stringify(userPrompt),
     'Brand preferences: ' + JSON.stringify(brand ?? {}),
   ].join('\n');
-  const parts: Part[] = mediaBuffer && mimeType ? [{ inlineData: { data: mediaBuffer.toString('base64'), mimeType } }] : [];
+  const parts: Part[] = resolvedImages.map((img) => ({ inlineData: { data: img.buffer.toString('base64'), mimeType: img.mimeType } }));
   for (const frame of mediaFrames) {
     parts.push({ inlineData: { data: frame.toString('base64'), mimeType: 'image/jpeg' } });
   }
@@ -227,9 +239,9 @@ export async function generateSocialContent({
   let data: z.infer<typeof GeminiAnalysisResultSchema>;
   let source: string;
   try {
-    const jsonRes = await generateJson(prompt, (raw) => {
+    const jsonRes = await generateStructuredJson(prompt, (raw) => {
       const review = GeminiAnalysisResultSchema.shape.media_review.safeParse((raw as { media_review?: unknown } | null)?.media_review);
-      if (hasMedia && review.success && review.data?.readable === false) {
+      if (hasMedia && (!review.success || review.data?.readable === false)) {
         console.warn('Media grounding review flagged low visual confidence, continuing with contextual copy');
       }
       const result = GeminiAnalysisResultSchema.parse(raw);
@@ -361,7 +373,7 @@ export async function generateWeeklyPlan(theme: string, days: number, brand: unk
     day: z.string(), focus: z.string(), targetPlatform: z.enum(['instagram', 'facebook', 'linkedin', 'youtube']),
     suggestedTitle: z.string(), rationale: z.string(),
   })).length(days) });
-  const { data } = await generateJson(`Propose ${days} distinct daily social posts as JSON {schedule: [{day, focus, targetPlatform, suggestedTitle, rationale}]}.
+  const { data } = await generateStructuredJson(`Propose ${days} distinct daily social posts as JSON {schedule: [{day, focus, targetPlatform, suggestedTitle, rationale}]}.
 Choose platform keys instagram, facebook, linkedin, youtube. Keep ideas achievable and clearly suggested.
 Base topics on ${JSON.stringify(theme)} and brand preferences ${JSON.stringify(brand)}. Do not invent optimal times or analytics.`,
   (value) => schema.parse(value));
