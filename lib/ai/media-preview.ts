@@ -56,9 +56,8 @@ export async function prepareMediaPreview(file: Blob, isVideo = file.type.starts
         image.src = url;
         await image.decode();
         return { mediaBase64: makeImagePreview(image, image.naturalWidth, image.naturalHeight, 2400, photoBudget), mimeType: 'image/jpeg', isMediaVideo: false };
-      } catch (err) {
-        console.warn('Could not decode photo preview in browser, falling back to context:', err);
-        return { mimeType: 'image/jpeg', isMediaVideo: false };
+      } catch {
+        throw new Error('The browser cannot read this photo. Try a JPEG, PNG or WebP export.');
       }
     }
 
@@ -88,18 +87,11 @@ export async function prepareMediaPreview(file: Blob, isVideo = file.type.starts
           }
         }
       }
-      if (frames.length === 0 && clip.videoWidth > 0 && clip.videoHeight > 0) {
-        try {
-          frames.push(makeImagePreview(clip, clip.videoWidth, clip.videoHeight, 720, frameBudget));
-        } catch {
-          // ignore
-        }
-      }
-      if (frames.length > 0) return { mediaFrames: frames, isMediaVideo: true };
-    } catch (err) {
-      console.warn('Could not extract browser frames from video, continuing with prompt context:', err);
+      if (frames.length >= 2) return { mediaFrames: frames, isMediaVideo: true };
+    } catch {
+      throw new Error('The browser could not analyze this video. Try an MP4 or WebM export.');
     }
-    return { isMediaVideo: true };
+    throw new Error('Could not read enough of this video to caption it. Try re-exporting it as MP4.');
   } finally {
     if (video) {
       video.removeAttribute('src');
@@ -114,7 +106,7 @@ export async function prepareMultiImagePreviews(files: Blob[]) {
   const budget = Math.min(900_000, Math.floor(4_200_000 / Math.max(1, capped.length)));
   const mediaItems: { mediaBase64: string; mimeType: 'image/jpeg' }[] = [];
 
-  for (const file of capped) {
+  for (const [index, file] of capped.entries()) {
     const url = URL.createObjectURL(file);
     try {
       const image = new Image();
@@ -124,8 +116,8 @@ export async function prepareMultiImagePreviews(files: Blob[]) {
         mediaBase64: makeImagePreview(image, image.naturalWidth, image.naturalHeight, capped.length > 1 ? 1400 : 2400, budget),
         mimeType: 'image/jpeg',
       });
-    } catch (err) {
-      console.warn('Could not decode carousel photo preview in browser:', err);
+    } catch {
+      throw new Error('Could not read photo ' + (index + 1) + '. Replace it or try a JPEG export.');
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -133,8 +125,6 @@ export async function prepareMultiImagePreviews(files: Blob[]) {
 
   return {
     mediaItems,
-    mediaBase64: mediaItems[0]?.mediaBase64,
-    mimeType: 'image/jpeg' as const,
     isMediaVideo: false as const,
   };
 }

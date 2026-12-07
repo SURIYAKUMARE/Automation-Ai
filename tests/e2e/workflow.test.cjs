@@ -364,7 +364,7 @@ test('mobile browser reviews, approves and tracks an uploaded post', { timeout: 
   await page.locator('input[type=password]').fill('fixture-password');
   await page.locator('button[type=submit]').click();
   await page.waitForURL('**/dashboard', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Workspace Overview', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('dialog').getByRole('link', { name: 'Create post' }).click();
   await page.waitForURL('**/dashboard/create-post');
@@ -444,7 +444,7 @@ test('desktop organizes media and reschedules a queued post by dragging it', { t
   await page.locator('input[type=password]').fill('fixture-password');
   await page.locator('button[type=submit]').click();
   await page.waitForURL('**/dashboard', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Workspace Overview', exact: true }).waitFor();
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Media library' }).click();
   await page.getByText('No media matches this view.').waitFor();
   const jpeg = await page.evaluate(() => {

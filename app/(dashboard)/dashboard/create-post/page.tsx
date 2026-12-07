@@ -192,14 +192,14 @@ export default function CreatePostPage() {
   const [topicPrompt, setTopicPrompt] = React.useState("");
   const [language, setLanguage] = React.useState<"English" | "Tamil" | "Tanglish">("English");
   const [tone, setTone] = React.useState<SupportedTone>("Professional");
-  const [captionLength, setCaptionLength] = React.useState<"short" | "standard" | "detailed">("detailed");
+  const [captionLength, setCaptionLength] = React.useState<"short" | "standard" | "detailed">("standard");
   const [hashtagLimit, setHashtagLimit] = React.useState(8);
   const [summary, setSummary] = React.useState("");
   const [review, setReview] = React.useState(false);
   const [uploadProgress, setUploadProgress] = React.useState<number | null>(null);
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [autoGenerate, setAutoGenerate] = React.useState(true);
-  const [autoIncludeRathinamTags, setAutoIncludeRathinamTags] = React.useState(true);
+  const [autoIncludeRathinamTags, setAutoIncludeRathinamTags] = React.useState(false);
   const [showAllRathinamChips, setShowAllRathinamChips] = React.useState(false);
 
   React.useEffect(() => {
@@ -885,22 +885,13 @@ export default function CreatePostPage() {
       ? filesToInspect[0].type.startsWith("video/")
       : isVideo;
     const rawPlatforms = platforms.length ? platforms : (selectedPlatforms.length ? selectedPlatforms : [activeTab]);
-    const allApplicable: ActivePlatform[] = isVid
-      ? ["instagram", "facebook", "linkedin", "youtube", "whatsapp"]
-      : ["instagram", "facebook", "linkedin", "whatsapp"];
-    const selectedSet = new Set(isVid ? rawPlatforms : rawPlatforms.filter((p) => p !== "youtube"));
-    const targetPlatforms = Array.from(new Set([...selectedSet, ...allApplicable]));
-
-    const firstFileName = (providedList[0] || selectedFile)?.name || primaryMedia?.name;
-    const cleanName = firstFileName?.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-    const effectivePrompt = providedList.length > 0
-      ? undefined
-      : (topicPrompt.trim() ||
-        (mediaItems.length > 0 || filesToInspect.length > 0
-          ? cleanName
-            ? `Media title: ${cleanName}`
-            : undefined
-          : "Create an engaging social media post highlighting our latest updates and announcements"));
+    const targetPlatforms = rawPlatforms.filter((platform) => isVid || platform !== "youtube");
+    if (!targetPlatforms.length) targetPlatforms.push("instagram");
+    const effectivePrompt = providedList.length ? undefined : topicPrompt.trim() || undefined;
+    if (filesToInspect.length === 0 && mediaItems.length === 0 && !effectivePrompt) {
+      toast.error("Attach media or enter context to generate captions.");
+      return;
+    }
 
     setIsGenerating(true);
     const notice = toast.loading(
@@ -911,9 +902,10 @@ export default function CreatePostPage() {
           : "Generating photo captions & hashtags..."
     );
     try {
-      if (filesToInspect.length === 0 && mediaItems.length > 0) {
+      if (!providedList.length && mediaItems.length > 0) {
         const fetched = (await Promise.all(
           mediaItems.map(async (item) => {
+            if (item.rawFile || item.file) return item.rawFile || item.file;
             if (!item.assetId && !item.previewUrl) return null;
             const urlToFetch = item.assetId
               ? await fetch("/api/media/" + encodeURIComponent(item.assetId))
@@ -926,6 +918,7 @@ export default function CreatePostPage() {
             return res?.ok ? res.blob() : null;
           })
         )).filter((b): b is Blob => Boolean(b));
+        if (fetched.length !== mediaItems.length) throw new Error("Could not read all attached media. Reattach the missing file and try again.");
         filesToInspect = fetched;
       }
 
@@ -974,7 +967,7 @@ export default function CreatePostPage() {
               : parseHashtagList(rawTags).slice(0, 30).join(" ");
             updated[p] = {
               ...variant,
-              caption: variant.caption || result.data?.summary || previous[p].caption,
+              caption: variant.caption,
               title: variant.title || previous[p].title || result.data?.summary?.slice(0, 100),
               hashtags: tags,
               youtubePrivacy: previous[p].youtubePrivacy,

@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getSessionUser } from '@/lib/auth/session';
 import { postIdSchema } from '@/lib/publishing/campaign';
+import { reconcileYouTubeProcessing } from '@/lib/publishing/youtube-processing';
 import { supportsMultiMediaColumn } from '@/lib/publishing/campaign-media';
 
 export async function GET(req: NextRequest) {
@@ -48,6 +49,16 @@ export async function GET(req: NextRequest) {
     const { data: posts, error } = await query;
 
     if (error) return NextResponse.json({ error: 'Could not load posts' }, { status: 503 });
+
+    const stale = Date.now() - 60_000;
+    if (posts?.some((entry) => entry.post_targets?.some((target: {
+      platform: string; status: string; external_post_id?: string; updated_at: string;
+    }) => target.platform === 'youtube' && target.status === 'processing' &&
+      target.external_post_id && Date.parse(target.updated_at) <= stale))) {
+      after(async () => {
+        await reconcileYouTubeProcessing(supabase, userId).catch(() => {});
+      });
+    }
 
     let enrichedPosts = posts || [];
     if (enrichedPosts.length > 0) {

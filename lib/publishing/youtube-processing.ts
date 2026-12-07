@@ -4,15 +4,14 @@ import { getAccountAccessToken } from '@/lib/publishing/engine';
 type Database = ReturnType<typeof createAdminClient>;
 
 export async function reconcileYouTubeProcessing(db: Database, ownerId?: string) {
-  const { data, error } = await db.from('post_targets')
+  let query = db.from('post_targets')
     .select('id,external_post_id,post:posts!inner(user_id),account:social_accounts(*)')
     .eq('platform', 'youtube').eq('status', 'processing').not('external_post_id', 'is', null)
     .lt('updated_at', new Date(Date.now() - 60_000).toISOString())
-    .order('updated_at').limit(ownerId ? 10 : 3);
+    .order('updated_at').limit(3);
+  if (ownerId) query = query.eq('post.user_id', ownerId);
+  const { data: rows, error } = await query;
   if (error) throw error;
-  const rows = ownerId
-    ? data.filter((t) => (t.post as unknown as { user_id: string }).user_id === ownerId)
-    : data;
   return Promise.all(rows.map(async (target) => {
     const account = target.account as unknown as Parameters<typeof getAccountAccessToken>[1] | null;
     const post = target.post as unknown as { user_id: string };
@@ -30,10 +29,14 @@ export async function reconcileYouTubeProcessing(db: Database, ownerId?: string)
           if (status === 'processed') {
             outcome = 'published';
             detail = null;
-          } else if (['failed', 'rejected', 'deleted'].includes(status)) {
+          } else if (status && ['failed', 'rejected', 'deleted'].includes(status)) {
             outcome = 'failed';
             detail = 'YouTube rejected or removed this upload. Review it in YouTube Studio.';
           }
+        } else if ([401, 403].includes(response.status)) {
+          detail = 'YouTube denied the status check. Reconnect the channel. The upload receipt is retained.';
+        } else {
+          detail = 'YouTube could not confirm this upload yet. Open its video link to check the result.';
         }
       } else {
         detail = 'Reconnect YouTube so the worker can confirm processing. The upload receipt is retained.';

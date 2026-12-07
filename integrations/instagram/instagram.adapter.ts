@@ -159,25 +159,22 @@ export class InstagramAdapter implements PlatformAdapter {
     accessToken: string,
     isVideo: boolean
   ): Promise<{ ready: true } | { ready: false; result: PublishResult }> {
-    let attempts = 0;
-    const maxAttempts = isVideo ? 12 : 6;
-    const delays = isVideo
-      ? [1200, 2000, 3000, 4500, 6000, 8000, 8000, 8000, 8000, 8000, 8000, 8000]
-      : [400, 800, 1500, 2000, 3000, 4000];
+    const deadline = Date.now() + (isVideo ? 24_000 : 6_000);
+    let delay = isVideo ? 1200 : 400;
 
-    while (attempts < maxAttempts) {
-      const waitMs = delays[attempts] || (isVideo ? 8000 : 2000);
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-      attempts++;
-
+    while (Date.now() + delay < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 3500);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
       const statusRes = await fetch(
-        `${baseUrl}/${creationId}?fields=status_code,status&access_token=${encodeURIComponent(accessToken)}`,
-        { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(10000) }
+        `${baseUrl}/${creationId}?fields=status_code,status`,
+        { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(Math.min(remaining, 5000)) }
       ).catch(() => null);
 
       if (statusRes?.ok) {
         const statusData = await statusRes.json();
-        if (statusData.status_code === 'FINISHED' || statusData.status_code === 'PUBLISHED') {
+        if (statusData.status_code === 'FINISHED') {
           return { ready: true };
         }
         if (['ERROR', 'EXPIRED'].includes(statusData.status_code)) {
@@ -190,11 +187,14 @@ export class InstagramAdapter implements PlatformAdapter {
             },
           };
         }
-        if (!isVideo && statusData.status_code !== 'IN_PROGRESS') {
-          return { ready: true };
+        if (statusData.status_code === 'PUBLISHED') {
+          return { ready: false, result: { success: false, errorCode: 'IG_PUBLISH_EXCEPTION',
+            errorMessage: 'Instagram reports the container is already published. Check the destination before retrying.' } };
         }
-      } else if (!isVideo && attempts >= 2) {
-        return { ready: true };
+      } else if (statusRes) {
+        const failure = await statusRes.json().catch(() => ({}));
+        const isAuth = statusRes.status === 401 || failure?.error?.code === 190;
+        if (isAuth) return { ready: false, result: this.containerFailure(statusRes.status, failure, 'Reconnect Instagram and retry.') };
       }
     }
 
@@ -345,24 +345,33 @@ export class InstagramAdapter implements PlatformAdapter {
         access_token: accessToken,
       });
 
-      const publishRes = await fetch(`${baseUrl}/${accountId}/media_publish`, {
+      const publishContainer = () => fetch(`${baseUrl}/${accountId}/media_publish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: publishParams.toString(),
+        signal: AbortSignal.timeout(8000),
       });
+      let publishRes = await publishContainer();
+      let publishData = await publishRes.json().catch(() => ({}));
+
+      // Meta explicitly declined this request. Give the same container time to become available.
+      if (!publishRes.ok && publishData.error?.code === 9007) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        publishRes = await publishContainer();
+        publishData = await publishRes.json().catch(() => ({}));
+      }
 
       if (!publishRes.ok) {
-        const publishErr = await publishRes.json().catch(() => ({}));
-        const isAuth = publishRes.status === 401 || publishErr.error?.code === 190;
+        const isAuth = publishRes.status === 401 || publishData.error?.code === 190;
         return {
           success: false,
-          errorCode: isAuth ? 'IG_PUBLISH_FAILED_401' : `IG_PUBLISH_FAILED_${publishRes.status}`,
-          errorMessage: publishErr.error?.message || 'Instagram final publish execution failed.',
-          rawResponse: publishErr,
+          errorCode: isAuth ? 'IG_PUBLISH_FAILED_401' : publishData.error?.code === 9007
+            ? 'IG_CONTAINER_NOT_READY' : `IG_PUBLISH_FAILED_${publishRes.status}`,
+          errorMessage: publishData.error?.message || 'Instagram final publish execution failed.',
+          rawResponse: publishData,
         };
       }
 
-      const publishData = await publishRes.json();
       const mediaId = publishData.id;
 
       // Retrieve post permalink

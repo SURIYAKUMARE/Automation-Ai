@@ -20,12 +20,12 @@ const Generate = z.object({
     mediaBase64: z.string().max(4_000_000),
     mimeType: z.enum(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']),
   })).max(10).optional(),
-  mediaFrames: z.array(z.string().max(1_000_000)).min(1).max(6).optional(),
+  mediaFrames: z.array(z.string().max(1_000_000)).min(2).max(6).optional(),
   mimeType: z.enum(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']).optional(),
   isMediaVideo: z.boolean().default(false),
   targetPlatforms: z.array(aiPlatformSchema).min(1).max(5).optional(),
   alternatives: z.boolean().default(false),
-  captionLength: z.enum(['short', 'standard', 'detailed']).default('detailed'),
+  captionLength: z.enum(['short', 'standard', 'detailed']).default('standard'),
   hashtagLimit: z.number().int().min(0).max(30).optional(),
   includeCampusHashtags: z.boolean().default(false),
 });
@@ -33,7 +33,7 @@ const Generate = z.object({
 export async function POST(req: NextRequest) {
   const access = await authorizeAI(req);
   if (access.response) return access.response;
-  if (Number(req.headers.get('content-length')) > 8_000_000) {
+  if (Number(req.headers.get('content-length')) > 4_350_000) {
     return NextResponse.json({ error: 'AI preview exceeds the size limit' }, { status: 413 });
   }
   const request = Generate.safeParse(await req.json().catch(() => null));
@@ -59,43 +59,34 @@ export async function POST(req: NextRequest) {
   const effectiveMime = validRawBytes && cleanMime ? cleanMime : parsedMediaItems[0]?.mimeType;
 
   const rawFrames = mediaFrames?.map((frame) => Buffer.from(frame.replace(/^data:image\/[^;]+;base64,/, ''), 'base64'));
-  const frames = rawFrames?.filter((frame) => matchesMediaSignature(frame, 'image/jpeg') || matchesMediaSignature(frame, 'image/png'));
+  const frames = rawFrames?.filter((frame) => matchesMediaSignature(frame, 'image/jpeg'));
 
   if (options.isMediaVideo ? !frames?.length || Boolean(mediaBase64) || (rawMediaItems?.length ?? 0) > 0 : Boolean(frames?.length)) {
     return NextResponse.json({ error: 'Video captioning requires frames from the uploaded clip' }, { status: 400 });
   }
-  if ((rawBytes && !validRawBytes) || (rawFrames && rawFrames.length !== frames?.length) || (!rawContext && !bytes && !frames?.length)) {
+  if ((rawBytes && !validRawBytes) || parsedMediaItems.length !== (rawMediaItems?.length ?? 0) ||
+    (rawFrames && rawFrames.length !== frames?.length) || (!rawContext && !bytes && !frames?.length)) {
     return NextResponse.json({ error: 'Add text context or a valid image or video preview' }, { status: 400 });
   }
-  const context = rawContext || (
-    options.isMediaVideo
-      ? 'Create an elaborate, engaging video caption, catchy hook, SEO title, description, and hashtags'
-      : parsedMediaItems.length > 1
-      ? 'Create an elaborate, engaging multi-photo carousel caption weaving together all slides, plus a hook and hashtags'
-      : bytes
-      ? 'Create an elaborate, engaging photo caption, storytelling headline, and hashtags'
-      : 'Create an elaborate, engaging social media post with title, caption, and hashtags'
-  );
   try {
     const { source, ...data } = await generateSocialContent({
       ...options,
-      userPrompt: context,
+      userPrompt: rawContext,
       mediaBuffer: parsedMediaItems.length ? undefined : bytes,
       mediaItems: parsedMediaItems.length ? parsedMediaItems : undefined,
       mediaFrames: frames?.length ? frames : undefined,
       mimeType: effectiveMime,
-      brand: access.brand,
+      brand: bytes || frames?.length ? (rawContext ? access.brand : null) : access.brand,
     });
     const shouldAddCampusTags =
-      Boolean(includeCampusHashtags) ||
-      /rathinam/i.test(`${rawContext} ${access.brand?.keywords || ''} ${access.brand?.voice || ''}`);
+      includeCampusHashtags;
     if (shouldAddCampusTags && data.platforms) {
       for (const variant of Object.values(data.platforms)) {
         if (!variant) continue;
         variant.hashtags = parseHashtagList([
           ...RATHINAM_DEFAULT_AUTO_TAGS,
           ...(variant.hashtags || []),
-        ]).slice(0, 30);
+        ]).slice(0, options.hashtagLimit ?? 10);
       }
     }
     return NextResponse.json({ success: true, data, variants: data.platforms, source, hashtagSource: 'AI relevance' });

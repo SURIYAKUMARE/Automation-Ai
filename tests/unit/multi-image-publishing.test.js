@@ -112,6 +112,34 @@ test('InstagramAdapter maps Meta error code 190 to _401 and routes to graph.inst
   assert.deepEqual(hosts, ['graph.instagram.com']);
 });
 
+test('Instagram retries the same prepared container after Meta explicitly declines it with code 9007', async (t) => {
+  let created = 0;
+  const submissions = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith('/media')) {
+      created++;
+      return Response.json({ id: 'sample-container' });
+    }
+    if (pathname.endsWith('/media_publish')) {
+      submissions.push(new URLSearchParams(options.body).get('creation_id'));
+      if (submissions.length === 1) return Response.json({ error: { code: 9007 } }, { status: 400 });
+      return Response.json({ id: 'published-sample' });
+    }
+    if (searchParams.has('fields') && searchParams.get('fields').startsWith('status_code')) {
+      return Response.json({ status_code: 'FINISHED' });
+    }
+    return Response.json({ permalink: 'https://www.instagram.com/p/sample/' });
+  });
+  const result = await new InstagramAdapter().publish({
+    accessToken: 'test-token', accountId: 'test-account', text: 'A sample photo',
+    mediaUrl: 'https://example.com/sample.jpg', mediaType: 'image',
+  });
+  assert.equal(result.externalPostId, 'published-sample');
+  assert.equal(created, 1);
+  assert.deepEqual(submissions, ['sample-container', 'sample-container']);
+});
+
 test('FacebookAdapter uploads unpublished photos and creates a multi-photo feed post', async (t) => {
   let photoUploadIndex = 0;
   let feedParams = null;
