@@ -181,9 +181,11 @@ test('signed-in users can connect and verify their own social accounts', { timeo
     assert.equal(response.status, 200);
     return response.headers.get('set-cookie').split(';')[0];
   }
-  async function connect(cookie, platform, otherCookie) {
+  async function connect(cookie, platform, otherCookie, reconnect = {}) {
     const headers = { Cookie: cookie };
-    const start = await fetch(origin + '/api/oauth/' + platform, { headers, redirect: 'manual' });
+    const startUrl = new URL('/api/oauth/' + platform, origin);
+    if (reconnect.id) startUrl.searchParams.set('accountId', reconnect.id);
+    const start = await fetch(startUrl, { headers, redirect: 'manual' });
     assert.equal(start.status, 307);
     const consent = new URL(start.headers.get('location'));
     assert.equal(consent.searchParams.get('redirect_uri'), origin + '/api/oauth/' + platform + '/callback');
@@ -192,7 +194,7 @@ test('signed-in users can connect and verify their own social accounts', { timeo
       assert.match(consent.searchParams.get('prompt'), /select_account/);
     }
     const binding = start.headers.get('set-cookie').split(';')[0];
-    const params = new URLSearchParams({ state: consent.searchParams.get('state'), code: 'fixture-' + platform + '-code' });
+    const params = new URLSearchParams({ state: consent.searchParams.get('state'), code: reconnect.code || 'fixture-' + platform + '-code' });
     if (otherCookie) {
       const rejected = await fetch(origin + '/api/oauth/' + platform + '/callback?' + params, {
         headers: { Cookie: otherCookie + '; ' + binding }, redirect: 'manual',
@@ -203,7 +205,9 @@ test('signed-in users can connect and verify their own social accounts', { timeo
       headers: { Cookie: cookie + '; ' + binding }, redirect: 'manual',
     });
     assert.equal(complete.status, 307);
-    assert.equal(new URL(complete.headers.get('location')).searchParams.get('connected'), platform);
+    const redirect = new URL(complete.headers.get('location'));
+    if (reconnect.error) assert.match(redirect.searchParams.get('error'), reconnect.error);
+    else assert.equal(redirect.searchParams.get('connected'), platform);
   }
   async function accounts(cookie) {
     const response = await fetch(origin + '/api/accounts', { headers: { Cookie: cookie } });
@@ -223,6 +227,15 @@ test('signed-in users can connect and verify their own social accounts', { timeo
   assert.deepEqual(secondAccounts.map((item) => item.platform).sort(), platforms);
   assert.equal(firstAccounts.some((item) => secondAccounts.some((other) => other.id === item.id)), false);
   assert.equal(firstAccounts.some((item) => 'encrypted_access_token' in item), false);
+  const instagram = firstAccounts.find((item) => item.platform === 'instagram');
+  const crossOwnerReconnect = await fetch(origin + '/api/oauth/instagram?accountId=' + instagram.id, {
+    headers: { Cookie: second }, redirect: 'manual',
+  });
+  assert.match(new URL(crossOwnerReconnect.headers.get('location')).searchParams.get('error'), /unavailable/);
+  await connect(first, 'instagram', undefined, { id: instagram.id, code: 'fixture-other-instagram-code', error: /exact account/ });
+  await connect(first, 'instagram', undefined, { id: instagram.id });
+  const instagramAfter = (await accounts(first)).filter((item) => item.platform === 'instagram');
+  assert.deepEqual(instagramAfter.map((item) => item.id), [instagram.id]);
   const result = await fetch(origin + '/api/accounts', {
     method: 'POST', headers: { Cookie: first, 'Content-Type': 'application/json' },
     body: JSON.stringify({ accountId: firstAccounts.find((item) => item.platform === 'youtube').id }),

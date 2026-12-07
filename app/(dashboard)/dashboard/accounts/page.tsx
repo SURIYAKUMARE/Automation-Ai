@@ -305,7 +305,7 @@ export default function ConnectedAccountsPage() {
                                     : "bg-muted text-muted-foreground"
                                 )}
                               >
-                                {account.status.replaceAll("_", " ")}
+                                {account.platform === "instagram" && account.status === "error" ? "Reconnect needed" : account.status.replaceAll("_", " ")}
                               </Badge>
                             </div>
 
@@ -317,6 +317,13 @@ export default function ConnectedAccountsPage() {
                               </span>
 
                               <div className="flex items-center gap-1.5">
+                                {account.platform === "instagram" && (
+                                  <Button asChild size="sm" variant="outline" className="h-6 text-[10px] px-2 rounded-lg">
+                                    <a href={"/api/oauth/instagram?accountId=" + encodeURIComponent(account.id)}>
+                                      Reconnect
+                                    </a>
+                                  </Button>
+                                )}
                                 <Button
                                   size="sm"
                                   variant="outline"

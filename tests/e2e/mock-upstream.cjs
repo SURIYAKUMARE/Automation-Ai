@@ -109,14 +109,22 @@ globalThis.fetch = async (input, init) => {
     return json({ choices: [{ message: { content: JSON.stringify(result) } }] });
   }
   if (url.hostname === 'graph.facebook.com') {
-    if (path.endsWith('/oauth/access_token')) return json({ access_token: 'fixture-meta-user-token', expires_in: 3600 });
+    if (path.endsWith('/oauth/access_token')) {
+      const other = url.searchParams.get('code') === 'fixture-other-instagram-code' ||
+        url.searchParams.get('fb_exchange_token') === 'fixture-other-meta-token';
+      return json({ access_token: other ? 'fixture-other-meta-token' : 'fixture-meta-user-token', expires_in: 3600 });
+    }
     if (path.endsWith('/me/permissions')) {
       return json({ data: ['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish']
         .map((permission) => ({ permission, status: 'granted' })) });
     }
-    if (path.endsWith('/me/accounts')) return json({ data: [{ id: 'fixture-meta-page', name: 'Fixture Meta Page',
-      tasks: ['CREATE_CONTENT'], access_token: 'fixture-meta-page-token',
-      instagram_business_account: { id: 'fixture-instagram-account', username: 'fixture_instagram' } }] });
+    if (path.endsWith('/me/accounts')) {
+      const other = url.searchParams.get('access_token') === 'fixture-other-meta-token';
+      return json({ data: [{ id: 'fixture-meta-page', name: 'Fixture Meta Page',
+        tasks: ['CREATE_CONTENT'], access_token: 'fixture-meta-page-token',
+        instagram_business_account: { id: other ? 'fixture-other-instagram-account' : 'fixture-instagram-account', username: 'fixture_instagram' } }] });
+    }
+    if (path.endsWith('/fixture-instagram-account')) return json({ id: 'fixture-instagram-account' });
     assert.equal(method, 'POST');
     assert.match(path, /\/test-page\/photos$/);
     const form = new URLSearchParams(init.body);
@@ -182,7 +190,9 @@ globalThis.fetch = async (input, init) => {
       const row = body();
       assert.ok([owner, secondOwner].includes(row.user_id));
       assert.match(row.encrypted_access_token, /^[a-f\d]+:[a-f\d]+:[a-f\d]+$/);
-      linkedAccounts.push({ ...row, id: randomUUID() });
+      const existing = linkedAccounts.find((item) => item.user_id === row.user_id && item.platform === row.platform && item.external_account_id === row.external_account_id);
+      if (existing) Object.assign(existing, row);
+      else linkedAccounts.push({ ...row, id: randomUUID() });
       return new Response(null, { status: 201 });
     }
     const filter = url.searchParams.get('user_id');

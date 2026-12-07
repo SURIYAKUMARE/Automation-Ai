@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getPlatformAdapter } from '@/integrations';
 import { getSessionUser } from '@/lib/auth/session';
 import { matchesOAuthState, newOAuthState, oauthCookieOptions } from '@/lib/auth/oauth-state';
@@ -9,6 +10,7 @@ import { getYouTubeOAuthConfig } from '@/lib/auth/google-config';
 import { SocialPlatform } from '@/types';
 
 export const socialPlatforms = ['facebook', 'instagram', 'linkedin', 'youtube'] as const;
+const accountIdSchema = z.uuid();
 
 const credentials: Record<SocialPlatform, readonly (string | undefined)[]> = {
   get facebook() { return [process.env.META_APP_ID, process.env.META_APP_SECRET]; },
@@ -34,12 +36,26 @@ export async function authorizeSocial(req: NextRequest, platform: SocialPlatform
     return NextResponse.redirect(returnUrl);
   }
   try {
+    const requested = platform === 'instagram' ? req.nextUrl.searchParams.get('accountId') : null;
+    let accountId: string | undefined;
+    if (requested !== null) {
+      const parsed = accountIdSchema.safeParse(requested);
+      const { data: account, error } = parsed.success
+        ? await createAdminClient().from('social_accounts').select('id')
+          .eq('id', parsed.data).eq('user_id', user.id).eq('platform', platform).maybeSingle()
+        : { data: null, error: null };
+      if (error || !account) {
+        returnUrl.searchParams.set('error', 'This Instagram connection is unavailable in your workspace.');
+        return NextResponse.redirect(returnUrl);
+      }
+      accountId = account.id;
+    }
     const state = newOAuthState();
     const redirectUri = appOrigin(req) + '/api/oauth/' + platform + '/callback';
     const response = NextResponse.redirect(getPlatformAdapter(platform).getAuthorizationUrl({
       state, redirectUri, userId: user.id,
     }));
-    response.cookies.set('socialflow_oauth_' + platform, user.id + ':' + state, oauthCookieOptions);
+    response.cookies.set('socialflow_oauth_' + platform, [user.id, state, accountId].filter(Boolean).join(':'), oauthCookieOptions);
     return response;
   } catch {
     returnUrl.searchParams.set('error', 'Could not start the connection. Ask the workspace administrator to check the provider settings.');
@@ -51,7 +67,7 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
   const url = new URL('/dashboard/accounts', appOrigin(req));
   const cookie = 'socialflow_oauth_' + platform;
   const user = await getSessionUser(req);
-  const [owner, expected] = (req.cookies.get(cookie)?.value || '').split(':');
+  const [owner, expected, accountId] = (req.cookies.get(cookie)?.value || '').split(':');
   let message = 'Could not connect ' + platform + '. Check the account eligibility and permissions, then try again.';
   try {
     const code = req.nextUrl.searchParams.get('code');
@@ -66,7 +82,8 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
     }
 
     const redirectUri = appOrigin(req) + '/api/oauth/' + platform + '/callback';
-    const token = await getPlatformAdapter(platform).exchangeCodeForToken(code, redirectUri);
+    const adapter = getPlatformAdapter(platform);
+    const token = await adapter.exchangeCodeForToken(code, redirectUri);
 
     message = 'Could not save the connected account. Please try again.';
     const db = createAdminClient();
@@ -94,8 +111,25 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
       })),
     ];
 
+    let selectedAccounts = accountsToSave;
+    if (platform === 'instagram' && accountId) {
+      const { data: destination, error } = await db.from('social_accounts').select('external_account_id')
+        .eq('id', accountId).eq('user_id', user.id).eq('platform', platform).maybeSingle();
+      if (error) throw error;
+      const selected = destination && accountsToSave.find((item) => item.externalAccountId === destination.external_account_id);
+      if (!selected) {
+        message = 'Meta did not return the Instagram account you selected. Choose the Facebook Page linked to that exact account.';
+        throw new Error('Instagram destination mismatch');
+      }
+      if (!await adapter.validateToken(selected.accessToken, selected.externalAccountId, selected.rawMetadata)) {
+        message = 'Meta did not verify the Instagram connection. Check access to the linked Facebook Page and try again.';
+        throw new Error('Instagram authorization could not be verified');
+      }
+      selectedAccounts = [selected];
+    }
+
     const nowIso = new Date().toISOString();
-    for (const item of accountsToSave) {
+    for (const item of selectedAccounts) {
       const { error } = await db.from('social_accounts').upsert({
         user_id: user.id,
         platform,

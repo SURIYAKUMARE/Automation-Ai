@@ -27,6 +27,7 @@ type Account = {
   encrypted_refresh_token?: string;
   token_expires_at?: string;
   metadata?: Record<string, unknown>;
+  updated_at?: string;
 };
 
 export async function getAccountAccessToken(db: Database, account: Account) {
@@ -323,6 +324,12 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
           },
         });
         if (recorded.error) throw recorded.error;
+        if (account?.updated_at && account.user_id === job.user_id && platform === 'instagram' && account.platform === platform && result.errorCode?.endsWith('_401')) {
+          const { error } = await db.from('social_accounts').update({ status: 'error', updated_at: new Date().toISOString() })
+            .eq('id', account.id).eq('user_id', job.user_id).eq('status', 'active')
+            .eq('updated_at', account.updated_at);
+          if (error) console.warn('Could not update Instagram connection status after authorization failure.');
+        }
         return retryable;
       } catch (err) {
         console.error(`Error during platform publish for ${target.platform}:`, err);
