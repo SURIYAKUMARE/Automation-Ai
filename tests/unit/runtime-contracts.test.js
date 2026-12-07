@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { matchesOAuthState, newOAuthState } = require('../../lib/auth/oauth-state.ts');
 const { encryptToken, decryptToken } = require('../../lib/security/encryption.ts');
-const { GeminiAnalysisResultSchema } = require('../../lib/ai/gemini.ts');
+const { GeminiAnalysisResultSchema, generateSocialContent } = require('../../lib/ai/gemini.ts');
 
 test('OAuth state matches only the browser-bound value', () => {
   const state = newOAuthState();
@@ -58,4 +58,33 @@ test('Gemini schema preserves selected captions and rejects empty copy', () => {
   assert.deepEqual(data.platforms.facebook.hashtags, ['#design']);
   assert.equal(data.platforms.facebook.character_count, 'Pick a design.'.length);
   assert.equal(schema.safeParse({ ...data, platforms: { facebook: { caption: '  ', hashtags: [] } } }).success, false);
+});
+
+test('Media generation retries missing and overlong headlines without substituting the summary', async (t) => {
+  const previous = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'test-key';
+  t.after(() => {
+    if (previous === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previous;
+  });
+
+  const titles = [undefined, 'A long description of a promotional poster '.repeat(4), 'Gemini Side Quest IRL'];
+  const request = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.ok(body.generationConfig.responseSchema.properties.platforms.properties.instagram.required.includes('title'));
+    const output = {
+      summary: 'A promotional poster about the Gemini Side Quest competition',
+      media_review: { readable: true, observations: ['The poster reads Gemini Side Quest IRL'] },
+      platforms: { instagram: { caption: 'Take on the Gemini Side Quest IRL.', title: titles.shift() } },
+    };
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] } }] });
+  });
+
+  const result = await generateSocialContent({
+    mediaBuffer: Buffer.from([0xff, 0xd8, 0xff]),
+    mimeType: 'image/jpeg',
+    targetPlatforms: ['instagram'],
+  });
+  assert.equal(request.mock.callCount(), 3);
+  assert.equal(result.platforms.instagram.title, 'Gemini Side Quest IRL');
 });

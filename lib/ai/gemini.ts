@@ -5,7 +5,7 @@ import type { SocialPlatform, SupportedLanguage, SupportedTone } from '@/types';
 
 export const GeminiPlatformContentSchema = z.object({
   caption: z.string().trim().min(1).transform((c) => c.slice(0, 10000)),
-  title: z.string().trim().optional().default('').transform((t) => (t || '').slice(0, 100)),
+  title: z.string().trim().optional().default(''),
   hashtags: z.array(z.string().trim()).default([])
     .transform((tags) => Array.from(new Map(tags
       .filter((tag) => /^#?[\p{L}\p{M}\p{N}_]+$/u.test(tag))
@@ -196,6 +196,7 @@ export async function generateSocialContent({
       : isCarousel ? 'Inspect each photo in order and describe details supported by the slides.'
       : 'Describe the main subject of the original photo. Ignore borders and decorative padding.',
     'Use creator context only when it fits the visible scene. Never guess names, locations, relationships, or event details.',
+    'Preserve qualifications visible in the media, such as a chance to win. Do not promise links, downloads, source code, or other resources unless the media or creator context explicitly offers them.',
     'If the scene is simple, keep the caption simple. Avoid canned hooks, filler, and unrelated hashtags.',
     'Set readable to false if no meaningful visual detail can be seen.',
   ].join('\n') : 'Use the creator context and brand preferences as data, and do not add unsupported facts.';
@@ -210,6 +211,7 @@ export async function generateSocialContent({
     'Input type: ' + (isMediaVideo ? 'Chronological still frames from one video' : isCarousel ? 'Multi-photo carousel' : hasMedia ? 'Photo or poster' : 'Text context') + '.',
     visualInstructions,
     'Aim for ' + length + '. Include a descriptive title at most 100 characters and up to ' + hashtagLimit + ' directly relevant hashtags.',
+    hasMedia ? 'Write a short, standalone headline for every requested platform. Use the visible subject, product, or event name and keep it under 80 characters. Do not copy the summary or start with phrases like "A photo of" or "A poster showing".' : '',
     'For YouTube the caption is the description. For photos include accurate alt text.',
     'Return JSON with summary, media_review for media, and the requested platform captions, titles, hashtags and alternatives.',
     alternatives ? 'Provide two distinct caption alternatives for each platform.' : 'Return an empty alternatives array.',
@@ -240,8 +242,12 @@ export async function generateSocialContent({
     if (hasMedia && !result.media_review?.observations.length) throw new Error('Missing visual observations');
     for (const platform of targetPlatforms) {
       const item = result.platforms[platform];
-      if (!item || (platform === 'youtube' && !item.title)) throw new Error('Missing platform caption or title');
-      item.title ||= result.summary.slice(0, 100);
+      if (!item) throw new Error('Missing platform caption');
+      if (hasMedia || platform === 'youtube') {
+        if (!item.title || item.title.length > 100) throw new Error('Missing or invalid platform title');
+      } else {
+        item.title = (item.title || result.summary).slice(0, 100);
+      }
       item.hashtags = item.hashtags.slice(0, hashtagLimit);
       item.alternatives = alternatives ? item.alternatives.slice(0, 2) : [];
     }
@@ -261,7 +267,7 @@ export async function generateSocialContent({
         platforms: {
           type: SchemaType.OBJECT, required: [...new Set(targetPlatforms)],
           properties: Object.fromEntries(targetPlatforms.map((platform) => [platform, {
-            ...variant, required: platform === 'youtube' ? [...variant.required, 'title'] : [...variant.required],
+            ...variant, required: hasMedia || platform === 'youtube' ? [...variant.required, 'title'] : [...variant.required],
           }])),
         },
       },
