@@ -36,6 +36,39 @@ function loadTs(filePath) {
 }
 
 const { InstagramAdapter } = loadTs('integrations/instagram/instagram.adapter.ts');
+
+test('Instagram OAuth uses its own Meta app and replaces scopes with the business configuration', (t) => {
+  const values = {
+    META_APP_ID: 'shared-facebook-app', META_APP_SECRET: 'shared-secret',
+    INSTAGRAM_META_APP_ID: 'instagram-app', INSTAGRAM_META_APP_SECRET: 'instagram-secret',
+    INSTAGRAM_META_CONFIG_ID: 'business-configuration',
+  };
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, values);
+  const adapter = new InstagramAdapter();
+  const options = { redirectUri: 'https://socialflow.example/api/oauth/instagram/callback', state: 'fixture-state' };
+  const url = new URL(adapter.getAuthorizationUrl(options));
+  assert.equal(url.searchParams.get('client_id'), values.INSTAGRAM_META_APP_ID);
+  assert.equal(url.searchParams.get('config_id'), values.INSTAGRAM_META_CONFIG_ID);
+  assert.equal(url.searchParams.get('response_type'), 'code');
+  assert.equal(url.searchParams.get('override_default_response_type'), 'true');
+  assert.equal(url.searchParams.get('redirect_uri'), options.redirectUri);
+  assert.equal(url.searchParams.has('scope'), false);
+
+  delete process.env.INSTAGRAM_META_CONFIG_ID;
+  assert.throws(() => adapter.getAuthorizationUrl(options), /not configured/);
+  delete process.env.INSTAGRAM_META_APP_ID;
+  delete process.env.INSTAGRAM_META_APP_SECRET;
+  const legacy = new URL(adapter.getAuthorizationUrl(options));
+  assert.equal(legacy.searchParams.get('client_id'), values.META_APP_ID);
+  assert.match(legacy.searchParams.get('scope'), /instagram_content_publish/);
+});
 const { FacebookAdapter } = loadTs('integrations/facebook/facebook.adapter.ts');
 const { LinkedInAdapter } = loadTs('integrations/linkedin/linkedin.adapter.ts');
 const { YouTubeAdapter } = loadTs('integrations/youtube/youtube.adapter.ts');

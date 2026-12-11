@@ -1,16 +1,20 @@
 import { readMetaPermissions } from '../meta-permissions';
 import { PlatformAdapter, OAuthAccountOption, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
 
+export function getInstagramOAuthConfig() {
+  const appId = process.env.INSTAGRAM_META_APP_ID?.trim();
+  const appSecret = process.env.INSTAGRAM_META_APP_SECRET?.trim();
+  const businessConfigId = process.env.INSTAGRAM_META_CONFIG_ID?.trim();
+  if (appId || appSecret || businessConfigId) {
+    return appId && appSecret && businessConfigId ? { appId, appSecret, businessConfigId } : undefined;
+  }
+  const legacyId = process.env.META_APP_ID?.trim();
+  const legacySecret = process.env.META_APP_SECRET?.trim();
+  if (legacyId && legacySecret) return { appId: legacyId, appSecret: legacySecret, businessConfigId: undefined };
+}
+
 export class InstagramAdapter implements PlatformAdapter {
   platform = 'instagram' as const;
-
-  private get appId(): string {
-    return process.env.META_APP_ID || '';
-  }
-
-  private get appSecret(): string {
-    return process.env.META_APP_SECRET || '';
-  }
 
   private graphBase(metadata?: Record<string, any>): string {
     const version = process.env.META_GRAPH_VERSION || 'v23.0';
@@ -21,9 +25,8 @@ export class InstagramAdapter implements PlatformAdapter {
   }
 
   getAuthorizationUrl({ redirectUri, state }: OAuthUrlParams): string {
-    if (!this.appId) {
-      throw new Error('META_APP_ID is not configured');
-    }
+    const config = getInstagramOAuthConfig();
+    if (!config) throw new Error('Instagram OAuth is not configured');
 
     const scopes = [
       'instagram_basic',
@@ -34,21 +37,28 @@ export class InstagramAdapter implements PlatformAdapter {
 
     if (process.env.META_ENABLE_INSIGHTS === 'true') scopes.push('instagram_manage_insights', 'read_insights');
     const params = new URLSearchParams({
-      client_id: this.appId,
+      client_id: config.appId,
       redirect_uri: redirectUri,
       state: state,
       response_type: 'code',
-      scope: scopes.join(','),
     });
+    if (config.businessConfigId) {
+      params.set('config_id', config.businessConfigId);
+      params.set('override_default_response_type', 'true');
+    } else {
+      params.set('scope', scopes.join(','));
+    }
 
     return `https://www.facebook.com/${process.env.META_GRAPH_VERSION || 'v23.0'}/dialog/oauth?${params.toString()}`;
   }
 
   async exchangeCodeForToken(code: string, redirectUri: string): Promise<OAuthTokenResult> {
+    const config = getInstagramOAuthConfig();
+    if (!config) throw new Error('Instagram OAuth is not configured');
     const version = process.env.META_GRAPH_VERSION || 'v23.0';
     const params = new URLSearchParams({
-      client_id: this.appId,
-      client_secret: this.appSecret,
+      client_id: config.appId,
+      client_secret: config.appSecret,
       redirect_uri: redirectUri,
       code: code,
     });
@@ -65,8 +75,8 @@ export class InstagramAdapter implements PlatformAdapter {
     // Exchange for long-lived access token
     const longLivedParams = new URLSearchParams({
       grant_type: 'fb_exchange_token',
-      client_id: this.appId,
-      client_secret: this.appSecret,
+      client_id: config.appId,
+      client_secret: config.appSecret,
       fb_exchange_token: userAccessToken,
     });
 

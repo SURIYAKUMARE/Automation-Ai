@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getPlatformAdapter } from '@/integrations';
+import { getInstagramOAuthConfig } from '@/integrations/instagram/instagram.adapter';
 import { getSessionUser } from '@/lib/auth/session';
 import { matchesOAuthState, newOAuthState, oauthCookieOptions } from '@/lib/auth/oauth-state';
 import { encryptToken } from '@/lib/security/encryption';
@@ -14,7 +15,7 @@ const accountIdSchema = z.uuid();
 
 const credentials: Record<SocialPlatform, readonly (string | undefined)[]> = {
   get facebook() { return [process.env.META_APP_ID, process.env.META_APP_SECRET]; },
-  get instagram() { return [process.env.META_APP_ID, process.env.META_APP_SECRET]; },
+  get instagram() { const config = getInstagramOAuthConfig(); return [config?.appId, config?.appSecret]; },
   get linkedin() { return [process.env.LINKEDIN_CLIENT_ID, process.env.LINKEDIN_CLIENT_SECRET]; },
   get youtube() { const config = getYouTubeOAuthConfig(); return [config?.clientId, config?.clientSecret]; },
 };
