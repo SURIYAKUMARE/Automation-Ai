@@ -19,6 +19,14 @@ export class InstagramOAuthError extends Error {
   }
 }
 
+type InstagramPage = {
+  id: string;
+  name: string;
+  tasks?: string[];
+  access_token?: string;
+  instagram_business_account?: { id: string; username?: string; profile_picture_url?: string };
+};
+
 export class InstagramAdapter implements PlatformAdapter {
   platform = 'instagram' as const;
 
@@ -58,7 +66,7 @@ export class InstagramAdapter implements PlatformAdapter {
     return `https://www.facebook.com/${process.env.META_GRAPH_VERSION || 'v23.0'}/dialog/oauth?${params.toString()}`;
   }
 
-  async exchangeCodeForToken(code: string, redirectUri: string): Promise<OAuthTokenResult> {
+  async exchangeCodeForToken(code: string, redirectUri: string, { facebookPageId }: { facebookPageId?: string } = {}): Promise<OAuthTokenResult> {
     const config = getInstagramOAuthConfig();
     if (!config) throw new Error('Instagram OAuth is not configured');
     const version = process.env.META_GRAPH_VERSION || 'v23.0';
@@ -105,23 +113,29 @@ export class InstagramAdapter implements PlatformAdapter {
       throw new InstagramOAuthError('permissions', 'Meta could not verify the Instagram and Facebook Page permissions. Check your access to the linked Page and try again.');
     });
 
-    // Discover connected Instagram Business / Creator accounts via Facebook Pages
-    const pagesRes = await fetch(
-      `https://graph.facebook.com/${version}/me/accounts?fields=id,name,tasks,instagram_business_account{id,username,profile_picture_url}&access_token=${finalAccessToken}`
-    );
+    // The targeted reconnect can query the known Page directly with the newly approved user token.
+    const pagePath = facebookPageId ? encodeURIComponent(facebookPageId) : 'me/accounts';
+    const pagesUrl = new URL(`https://graph.facebook.com/${version}/${pagePath}`);
+    pagesUrl.searchParams.set('fields', facebookPageId
+      ? 'id,name,access_token,instagram_business_account{id,username,profile_picture_url}'
+      : 'id,name,tasks,instagram_business_account{id,username,profile_picture_url}');
+    const pagesRes = await fetch(pagesUrl, { headers: { Authorization: 'Bearer ' + finalAccessToken }, signal: AbortSignal.timeout(12_000) });
 
     if (!pagesRes.ok) {
-      throw new InstagramOAuthError('pages', 'Meta could not read your Facebook Pages. Check that the Facebook account has access to the Page linked to Instagram, then reconnect.');
+      throw new InstagramOAuthError('pages', facebookPageId
+        ? 'Meta did not allow access to the selected Facebook Page. In Meta, edit the requested access and explicitly approve that Page before finishing.'
+        : 'Meta could not read your Facebook Pages. Check that the Facebook account has access to the Page linked to Instagram, then reconnect.');
     }
 
     const pagesData = await pagesRes.json();
+    const pages: InstagramPage[] = facebookPageId ? (pagesData.id === facebookPageId ? [pagesData] : []) : (pagesData.data || []);
     const discovered: OAuthAccountOption[] = [];
     const seenIds = new Set<string>();
 
-    const eligiblePages = (pagesData.data || []).filter((page: any) => page.instagram_business_account?.id);
+    const eligiblePages = pages.filter((page) => page.instagram_business_account?.id);
     // Prioritize pages where content creation/management task is explicitly granted
-    eligiblePages.sort((a: any, b: any) => {
-      const hasTask = (p: any) =>
+    eligiblePages.sort((a, b) => {
+      const hasTask = (p: InstagramPage) =>
         !p.tasks ||
         p.tasks.length === 0 ||
         p.tasks.some((t: string) =>
@@ -137,11 +151,11 @@ export class InstagramAdapter implements PlatformAdapter {
       if (!ig?.id || seenIds.has(ig.id)) continue;
       seenIds.add(ig.id);
       discovered.push({
-        accessToken: finalAccessToken,
+        accessToken: page.access_token || finalAccessToken,
         expiresInSeconds: longLivedData.expires_in || 5184000,
         externalAccountId: ig.id,
         accountName: ig.username || 'Instagram Professional',
-        accountHandle: `@${ig.username}`,
+        accountHandle: ig.username ? `@${ig.username}` : undefined,
         avatarUrl: ig.profile_picture_url,
         grantedScopes,
         rawMetadata: { ...ig, pageId: page.id, pageName: page.name },

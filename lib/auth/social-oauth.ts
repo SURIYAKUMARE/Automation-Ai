@@ -12,6 +12,7 @@ import { SocialPlatform } from '@/types';
 
 export const socialPlatforms = ['facebook', 'instagram', 'linkedin', 'youtube'] as const;
 const accountIdSchema = z.uuid();
+const facebookPageIdSchema = z.string().regex(/^\d{5,30}$/);
 
 const credentials: Record<SocialPlatform, readonly (string | undefined)[]> = {
   get facebook() { return [process.env.META_APP_ID, process.env.META_APP_SECRET]; },
@@ -38,7 +39,9 @@ export async function authorizeSocial(req: NextRequest, platform: SocialPlatform
   }
   try {
     const requested = platform === 'instagram' ? req.nextUrl.searchParams.get('accountId') : null;
+    const requestedPage = platform === 'instagram' ? req.nextUrl.searchParams.get('pageId') : null;
     let accountId: string | undefined;
+    let pageId: string | undefined;
     if (requested !== null) {
       const parsed = accountIdSchema.safeParse(requested);
       const { data: account, error } = parsed.success
@@ -51,12 +54,25 @@ export async function authorizeSocial(req: NextRequest, platform: SocialPlatform
       }
       accountId = account.id;
     }
+    if (requestedPage !== null) {
+      const parsed = facebookPageIdSchema.safeParse(requestedPage);
+      const { data: page, error } = parsed.success && accountId
+        ? await createAdminClient().from('social_accounts').select('id')
+          .eq('external_account_id', parsed.data).eq('user_id', user.id).eq('platform', 'facebook')
+          .eq('status', 'active').maybeSingle()
+        : { data: null, error: null };
+      if (error || !page || !parsed.success) {
+        returnUrl.searchParams.set('error', 'This Facebook Page is unavailable in your SocialFlow workspace.');
+        return NextResponse.redirect(returnUrl);
+      }
+      pageId = parsed.data;
+    }
     const state = newOAuthState();
     const redirectUri = appOrigin(req) + '/api/oauth/' + platform + '/callback';
     const response = NextResponse.redirect(getPlatformAdapter(platform).getAuthorizationUrl({
       state, redirectUri, userId: user.id,
     }));
-    response.cookies.set('socialflow_oauth_' + platform, [user.id, state, accountId].filter(Boolean).join(':'), oauthCookieOptions);
+    response.cookies.set('socialflow_oauth_' + platform, [user.id, state, accountId, pageId].filter(Boolean).join(':'), oauthCookieOptions);
     return response;
   } catch {
     returnUrl.searchParams.set('error', 'Could not start the connection. Ask the workspace administrator to check the provider settings.');
@@ -68,7 +84,7 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
   const url = new URL('/dashboard/accounts', appOrigin(req));
   const cookie = 'socialflow_oauth_' + platform;
   const user = await getSessionUser(req);
-  const [owner, expected, accountId] = (req.cookies.get(cookie)?.value || '').split(':');
+  const [owner, expected, accountId, pageId] = (req.cookies.get(cookie)?.value || '').split(':');
   let message = 'Could not connect ' + platform + '. Check the account eligibility and permissions, then try again.';
   try {
     const code = req.nextUrl.searchParams.get('code');
@@ -84,7 +100,9 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
 
     const redirectUri = appOrigin(req) + '/api/oauth/' + platform + '/callback';
     const adapter = getPlatformAdapter(platform);
-    const token = await adapter.exchangeCodeForToken(code, redirectUri);
+    const token = await adapter.exchangeCodeForToken(code, redirectUri, {
+      facebookPageId: platform === 'instagram' && facebookPageIdSchema.safeParse(pageId).success ? pageId : undefined,
+    });
 
     message = 'Could not save the connected account. Please try again.';
     const db = createAdminClient();
@@ -159,6 +177,7 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
     url.searchParams.set('error', message);
     if (platform === 'instagram' && accountIdSchema.safeParse(accountId).success) {
       url.searchParams.set('reconnectInstagram', accountId);
+      if (facebookPageIdSchema.safeParse(pageId).success) url.searchParams.set('reconnectPage', pageId);
     }
   }
   const response = NextResponse.redirect(url);

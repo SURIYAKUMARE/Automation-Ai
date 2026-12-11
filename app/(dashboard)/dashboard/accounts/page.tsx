@@ -57,13 +57,14 @@ function ConnectionError() {
   const error = params.get("error");
   if (!error) return null;
   const target = params.get("reconnectInstagram");
+  const page = params.get("reconnectPage");
 
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-card p-4 text-sm">
       <p className="flex items-start gap-2"><AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />{error.slice(0, 420)}</p>
       {target && (
         <Button asChild size="sm" variant="outline">
-          <a href={"/api/oauth/instagram?accountId=" + encodeURIComponent(target)}>Reconnect Instagram</a>
+          <a href={"/api/oauth/instagram?accountId=" + encodeURIComponent(target) + (page ? "&pageId=" + encodeURIComponent(page) : "")}>Reconnect Instagram</a>
         </Button>
       )}
     </div>

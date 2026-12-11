@@ -185,6 +185,7 @@ test('signed-in users can connect and verify their own social accounts', { timeo
     const headers = { Cookie: cookie };
     const startUrl = new URL('/api/oauth/' + platform, origin);
     if (reconnect.id) startUrl.searchParams.set('accountId', reconnect.id);
+    if (reconnect.pageId) startUrl.searchParams.set('pageId', reconnect.pageId);
     const start = await fetch(startUrl, { headers, redirect: 'manual' });
     assert.equal(start.status, 307);
     const consent = new URL(start.headers.get('location'));
@@ -237,7 +238,8 @@ test('signed-in users can connect and verify their own social accounts', { timeo
   assert.match(new URL(crossOwnerReconnect.headers.get('location')).searchParams.get('error'), /unavailable/);
   await connect(first, 'instagram', undefined, { id: instagram.id, code: 'fixture-other-instagram-code', error: /exact account/ });
   await connect(first, 'instagram', undefined, { id: instagram.id, code: 'fixture-denied-instagram-code', error: /Meta did not grant instagram_content_publish/ });
-  await connect(first, 'instagram', undefined, { id: instagram.id });
+  await connect(first, 'instagram', undefined, { id: instagram.id, code: 'fixture-page-instagram-code', error: /no Instagram Professional account/ });
+  await connect(first, 'instagram', undefined, { id: instagram.id, code: 'fixture-page-instagram-code', pageId: '151143397870001' });
   const instagramAfter = (await accounts(first)).filter((item) => item.platform === 'instagram');
   assert.deepEqual(instagramAfter.map((item) => item.id), [instagram.id]);
   const result = await fetch(origin + '/api/accounts', {

@@ -111,6 +111,9 @@ globalThis.fetch = async (input, init) => {
   if (url.hostname === 'graph.facebook.com') {
     if (path.endsWith('/oauth/access_token')) {
       const previousToken = url.searchParams.get('fb_exchange_token');
+      if (url.searchParams.get('code') === 'fixture-page-instagram-code' || previousToken === 'fixture-targeted-meta-token') {
+        return json({ access_token: 'fixture-targeted-meta-token', expires_in: 3600 });
+      }
       if (url.searchParams.get('code') === 'fixture-denied-instagram-code' || previousToken === 'fixture-denied-meta-token') {
         return json({ access_token: 'fixture-denied-meta-token', expires_in: 3600 });
       }
@@ -124,10 +127,17 @@ globalThis.fetch = async (input, init) => {
         .map((permission) => ({ permission, status: denied && permission === 'instagram_content_publish' ? 'declined' : 'granted' })) });
     }
     if (path.endsWith('/me/accounts')) {
-      const other = url.searchParams.get('access_token') === 'fixture-other-meta-token';
-      return json({ data: [{ id: 'fixture-meta-page', name: 'Fixture Meta Page',
+      const accessToken = url.searchParams.get('access_token') || new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
+      if (accessToken === 'fixture-targeted-meta-token') return json({ data: [] });
+      const other = accessToken === 'fixture-other-meta-token';
+      return json({ data: [{ id: '151143397870001', name: 'Fixture Meta Page',
         tasks: ['CREATE_CONTENT'], access_token: 'fixture-meta-page-token',
         instagram_business_account: { id: other ? 'fixture-other-instagram-account' : 'fixture-instagram-account', username: 'fixture_instagram' } }] });
+    }
+    if (path.endsWith('/151143397870001')) {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-targeted-meta-token');
+      return json({ id: '151143397870001', name: 'Fixture Meta Page', access_token: 'fixture-meta-page-token',
+        instagram_business_account: { id: 'fixture-instagram-account', username: 'fixture_instagram' } });
     }
     if (path.endsWith('/fixture-instagram-account')) return json({ id: 'fixture-instagram-account' });
     assert.equal(method, 'POST');
@@ -202,9 +212,13 @@ globalThis.fetch = async (input, init) => {
     }
     const filter = url.searchParams.get('user_id');
     const id = url.searchParams.get('id');
+    const external = url.searchParams.get('external_account_id');
+    const platform = url.searchParams.get('platform');
     const rows = [{ ...account, account_name: 'Fixture Page' }, ...linkedAccounts]
       .filter((row) => (!filter || filter === 'eq.' + row.user_id || (filter.startsWith('in.(') && filter.includes(row.user_id))) &&
-        (!id || id === 'eq.' + row.id || (id.startsWith('in.(') && id.includes(row.id))));
+        (!id || id === 'eq.' + row.id || (id.startsWith('in.(') && id.includes(row.id))) &&
+        (!external || external === 'eq.' + row.external_account_id) &&
+        (!platform || platform === 'eq.' + row.platform));
     if (method === 'PATCH') for (const row of rows) Object.assign(row, body());
     const select = url.searchParams.get('select') || '';
     return json(rows.map((row) => {
