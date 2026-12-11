@@ -7,6 +7,13 @@ export async function readMetaPermissions(accessToken: string, required: string[
   const result = await response.json();
   const granted = (result.data as { permission: string; status: string }[])
     .filter((entry) => entry.status === 'granted').map((entry) => entry.permission);
-  if (required.some((permission) => !granted.includes(permission))) throw new Error('Required Meta permissions were not granted');
+  const missing = required.filter((permission) => !granted.includes(permission));
+  if (missing.length) throw new MissingMetaPermissionsError(missing);
   return granted;
+}
+
+export class MissingMetaPermissionsError extends Error {
+  constructor(readonly permissions: string[]) {
+    super('Required Meta permissions were not granted');
+  }
 }

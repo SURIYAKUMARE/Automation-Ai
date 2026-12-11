@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Plus, RefreshCw, Trash2, Key, X, AlertCircle, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,24 @@ const providers: { id: SocialPlatform; name: string; tag: string; description: s
   },
 ];
 
+function ConnectionError() {
+  const params = useSearchParams();
+  const error = params.get("error");
+  if (!error) return null;
+  const target = params.get("reconnectInstagram");
+
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-card p-4 text-sm">
+      <p className="flex items-start gap-2"><AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />{error.slice(0, 420)}</p>
+      {target && (
+        <Button asChild size="sm" variant="outline">
+          <a href={"/api/oauth/instagram?accountId=" + encodeURIComponent(target)}>Reconnect Instagram</a>
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export default function ConnectedAccountsPage() {
   const [accounts, setAccounts] = useState<Account[]>();
   const [waStatus, setWaStatus] = useState<{ online: boolean; label: string } | null>(null);
@@ -97,9 +116,10 @@ export default function ConnectedAccountsPage() {
     const params = new URLSearchParams(window.location.search);
     const error = params.get("error");
     const connected = providers.find((provider) => provider.id === params.get("connected"));
-    if (error) toast.error(error);
-    else if (connected) toast.success(`${connected.name} connected successfully!`);
-    if (error || connected) window.history.replaceState(window.history.state, "", window.location.pathname);
+    if (!error && connected) {
+      toast.success(`${connected.name} connected successfully!`);
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
   }, []);
 
   async function updateAccount(account: Account, method: "POST" | "DELETE") {
@@ -175,6 +195,8 @@ export default function ConnectedAccountsPage() {
           </p>
         </div>
       </div>
+
+      <Suspense fallback={null}><ConnectionError /></Suspense>
 
       {accounts && !loadError && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">

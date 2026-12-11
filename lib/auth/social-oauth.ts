@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getPlatformAdapter } from '@/integrations';
-import { getInstagramOAuthConfig } from '@/integrations/instagram/instagram.adapter';
+import { getInstagramOAuthConfig, InstagramOAuthError } from '@/integrations/instagram/instagram.adapter';
 import { getSessionUser } from '@/lib/auth/session';
 import { matchesOAuthState, newOAuthState, oauthCookieOptions } from '@/lib/auth/oauth-state';
 import { encryptToken } from '@/lib/security/encryption';
@@ -151,8 +151,15 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
     }
 
     url.searchParams.set('connected', platform);
-  } catch {
+  } catch (error) {
+    if (platform === 'instagram' && error instanceof InstagramOAuthError) {
+      message = error.message;
+      console.warn('Instagram OAuth failed', { stage: error.stage, providerCode: error.providerCode });
+    }
     url.searchParams.set('error', message);
+    if (platform === 'instagram' && accountIdSchema.safeParse(accountId).success) {
+      url.searchParams.set('reconnectInstagram', accountId);
+    }
   }
   const response = NextResponse.redirect(url);
   response.cookies.delete(cookie);

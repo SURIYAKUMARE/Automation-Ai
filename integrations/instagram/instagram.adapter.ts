@@ -1,4 +1,4 @@
-import { readMetaPermissions } from '../meta-permissions';
+import { MissingMetaPermissionsError, readMetaPermissions } from '../meta-permissions';
 import { PlatformAdapter, OAuthAccountOption, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
 
 export function getInstagramOAuthConfig() {
@@ -11,6 +11,12 @@ export function getInstagramOAuthConfig() {
   const legacyId = process.env.META_APP_ID?.trim();
   const legacySecret = process.env.META_APP_SECRET?.trim();
   if (legacyId && legacySecret) return { appId: legacyId, appSecret: legacySecret, businessConfigId: undefined };
+}
+
+export class InstagramOAuthError extends Error {
+  constructor(readonly stage: string, message: string, readonly providerCode?: number) {
+    super(message);
+  }
 }
 
 export class InstagramAdapter implements PlatformAdapter {
@@ -65,8 +71,11 @@ export class InstagramAdapter implements PlatformAdapter {
 
     const tokenRes = await fetch(`https://graph.facebook.com/${version}/oauth/access_token?${params.toString()}`);
     if (!tokenRes.ok) {
-      const err = await tokenRes.text();
-      throw new Error(`Meta OAuth Token Exchange Failed: ${tokenRes.status} - ${err}`);
+      const failure = await tokenRes.json().catch(() => null);
+      const code = failure?.error?.code;
+      throw new InstagramOAuthError('token_exchange',
+        'Meta rejected the Instagram sign-in response. Start a fresh reconnect. If it fails again, the app administrator should verify the Meta app secret and callback URL.',
+        typeof code === 'number' ? code : undefined);
     }
 
     const tokenData = await tokenRes.json();
@@ -89,7 +98,12 @@ export class InstagramAdapter implements PlatformAdapter {
       'pages_read_engagement',
       'instagram_basic',
       'instagram_content_publish',
-    ]);
+    ]).catch((error: unknown) => {
+      if (error instanceof MissingMetaPermissionsError) {
+        throw new InstagramOAuthError('permissions', `Meta did not grant ${error.permissions.join(', ')}. Reconnect and approve the Instagram publishing and Facebook Page permissions.`);
+      }
+      throw new InstagramOAuthError('permissions', 'Meta could not verify the Instagram and Facebook Page permissions. Check your access to the linked Page and try again.');
+    });
 
     // Discover connected Instagram Business / Creator accounts via Facebook Pages
     const pagesRes = await fetch(
@@ -97,7 +111,7 @@ export class InstagramAdapter implements PlatformAdapter {
     );
 
     if (!pagesRes.ok) {
-      throw new Error('Could not retrieve Facebook Pages to discover linked Instagram Business Accounts.');
+      throw new InstagramOAuthError('pages', 'Meta could not read your Facebook Pages. Check that the Facebook account has access to the Page linked to Instagram, then reconnect.');
     }
 
     const pagesData = await pagesRes.json();
@@ -135,9 +149,7 @@ export class InstagramAdapter implements PlatformAdapter {
     }
 
     if (discovered.length === 0) {
-      throw new Error(
-        'No eligible Instagram Professional (Business or Creator) account found linked to your Facebook Pages. Switch your Instagram account to Professional and link it to a Facebook Page, or use the Token option with an Instagram Business API token.'
-      );
+      throw new InstagramOAuthError('instagram_account', 'Meta returned no Instagram Professional account linked to the Facebook Pages you approved. Select the linked Page when reconnecting.');
     }
 
     const [primary, ...additionalAccounts] = discovered;

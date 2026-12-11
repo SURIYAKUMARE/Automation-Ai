@@ -206,8 +206,11 @@ test('signed-in users can connect and verify their own social accounts', { timeo
     });
     assert.equal(complete.status, 307);
     const redirect = new URL(complete.headers.get('location'));
-    if (reconnect.error) assert.match(redirect.searchParams.get('error'), reconnect.error);
-    else assert.equal(redirect.searchParams.get('connected'), platform);
+    if (reconnect.error) {
+      assert.match(redirect.searchParams.get('error'), reconnect.error);
+      assert.equal(redirect.searchParams.get('reconnectInstagram'), reconnect.id);
+      assert.equal(redirect.searchParams.has('connected'), false);
+    } else assert.equal(redirect.searchParams.get('connected'), platform);
   }
   async function accounts(cookie) {
     const response = await fetch(origin + '/api/accounts', { headers: { Cookie: cookie } });
@@ -233,6 +236,7 @@ test('signed-in users can connect and verify their own social accounts', { timeo
   });
   assert.match(new URL(crossOwnerReconnect.headers.get('location')).searchParams.get('error'), /unavailable/);
   await connect(first, 'instagram', undefined, { id: instagram.id, code: 'fixture-other-instagram-code', error: /exact account/ });
+  await connect(first, 'instagram', undefined, { id: instagram.id, code: 'fixture-denied-instagram-code', error: /Meta did not grant instagram_content_publish/ });
   await connect(first, 'instagram', undefined, { id: instagram.id });
   const instagramAfter = (await accounts(first)).filter((item) => item.platform === 'instagram');
   assert.deepEqual(instagramAfter.map((item) => item.id), [instagram.id]);

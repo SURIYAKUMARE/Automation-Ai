@@ -110,13 +110,18 @@ globalThis.fetch = async (input, init) => {
   }
   if (url.hostname === 'graph.facebook.com') {
     if (path.endsWith('/oauth/access_token')) {
+      const previousToken = url.searchParams.get('fb_exchange_token');
+      if (url.searchParams.get('code') === 'fixture-denied-instagram-code' || previousToken === 'fixture-denied-meta-token') {
+        return json({ access_token: 'fixture-denied-meta-token', expires_in: 3600 });
+      }
       const other = url.searchParams.get('code') === 'fixture-other-instagram-code' ||
-        url.searchParams.get('fb_exchange_token') === 'fixture-other-meta-token';
+        previousToken === 'fixture-other-meta-token';
       return json({ access_token: other ? 'fixture-other-meta-token' : 'fixture-meta-user-token', expires_in: 3600 });
     }
     if (path.endsWith('/me/permissions')) {
+      const denied = new Headers(init?.headers).get('authorization') === 'Bearer fixture-denied-meta-token';
       return json({ data: ['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish']
-        .map((permission) => ({ permission, status: 'granted' })) });
+        .map((permission) => ({ permission, status: denied && permission === 'instagram_content_publish' ? 'declined' : 'granted' })) });
     }
     if (path.endsWith('/me/accounts')) {
       const other = url.searchParams.get('access_token') === 'fixture-other-meta-token';
