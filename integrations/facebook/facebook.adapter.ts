@@ -1,5 +1,10 @@
-import { readMetaPermissions } from '../meta-permissions';
+import { canPublishToMetaPage, listMetaPages, MetaPage } from '../meta-pages';
+import { MissingMetaPermissionsError, readMetaPermissions } from '../meta-permissions';
 import { PlatformAdapter, OAuthAccountOption, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
+
+export class FacebookOAuthError extends Error {}
+
+type FacebookPage = MetaPage & { picture?: { data?: { url?: string } } };
 
 export class FacebookAdapter implements PlatformAdapter {
   platform = 'facebook' as const;
@@ -47,8 +52,7 @@ export class FacebookAdapter implements PlatformAdapter {
 
     const tokenRes = await fetch(`https://graph.facebook.com/${version}/oauth/access_token?${params.toString()}`);
     if (!tokenRes.ok) {
-      const err = await tokenRes.text();
-      throw new Error(`Facebook OAuth Token Exchange Failed: ${tokenRes.status} - ${err}`);
+      throw new FacebookOAuthError('Meta rejected the Facebook connection. Start again from Social Accounts. If it keeps failing, ask the workspace administrator to check the Meta app’s access and callback settings.');
     }
 
     const tokenData = await tokenRes.json();
@@ -66,39 +70,21 @@ export class FacebookAdapter implements PlatformAdapter {
     const longLivedData = longLivedRes.ok ? await longLivedRes.json() : tokenData;
     const finalUserToken = longLivedData.access_token || userAccessToken;
 
-    const grantedScopes = await readMetaPermissions(finalUserToken, ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts']);
-    // Discover Facebook Pages managed by user
-    const pagesRes = await fetch(
-      `https://graph.facebook.com/${version}/me/accounts?fields=id,name,access_token,category,picture,tasks&access_token=${finalUserToken}`
-    );
-
-    if (!pagesRes.ok) {
-      throw new Error('Failed to retrieve user managed Facebook Pages.');
-    }
-
-    const pagesData = await pagesRes.json();
-    if (!pagesData.data || pagesData.data.length === 0) {
-      throw new Error('No managed Facebook Pages found for this account. Create or manage a Facebook Page, or connect via a Page Access Token.');
-    }
-
-    const withTokens = pagesData.data.filter((page: { access_token?: string }) => Boolean(page.access_token));
-    if (withTokens.length === 0) {
-      throw new Error('No Facebook Page grants content publishing access');
-    }
-
-    withTokens.sort((a: { tasks?: string[] }, b: { tasks?: string[] }) => {
-      const hasTask = (p: { tasks?: string[] }) =>
-        !p.tasks ||
-        p.tasks.length === 0 ||
-        p.tasks.some((task) =>
-          ['CREATE_CONTENT', 'MANAGE', 'ADMINISTER', 'MODERATE', 'EDIT_POSTS', 'ANALYZE'].includes(task.toUpperCase()) ||
-          task.toLowerCase().includes('manage') ||
-          task.toLowerCase().includes('content')
-        );
-      return Number(hasTask(b)) - Number(hasTask(a));
+    const grantedScopes = await readMetaPermissions(finalUserToken, ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts']).catch((error: unknown) => {
+      if (error instanceof MissingMetaPermissionsError) {
+        throw new FacebookOAuthError(`Meta did not grant ${error.permissions.join(', ')}. Reconnect Facebook and approve Page publishing access.`);
+      }
+      throw new FacebookOAuthError('Meta could not verify Facebook Page permissions. Ask the workspace administrator to check the app’s Meta access.');
     });
+    const pages = await listMetaPages<FacebookPage>(version, 'id,name,access_token,picture,tasks', finalUserToken).catch(() => {
+      throw new FacebookOAuthError('Meta could not list your Facebook Pages. Check your Page access and reconnect.');
+    });
+    const eligible = pages.filter((page): page is FacebookPage & { access_token: string } => Boolean(page.access_token) && canPublishToMetaPage(page));
+    if (!eligible.length) {
+      throw new FacebookOAuthError('Meta returned no approved Facebook Page with publishing access. Ask a Page administrator for content access, then reconnect and select the Page.');
+    }
 
-    const accounts: OAuthAccountOption[] = withTokens.map((page: any) => ({
+    const accounts: OAuthAccountOption[] = eligible.map((page) => ({
       accessToken: page.access_token,
       expiresInSeconds: 0,
       externalAccountId: page.id,

@@ -129,9 +129,14 @@ globalThis.fetch = async (input, init) => {
     if (path.endsWith('/me/accounts')) {
       const accessToken = url.searchParams.get('access_token') || new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
       if (accessToken === 'fixture-targeted-meta-token') return json({ data: [] });
+      if (!url.searchParams.has('after')) {
+        return json({ data: [{ id: '151143397870002', name: 'Read-only Page', tasks: ['ANALYZE'],
+          access_token: 'fixture-read-only-token' }], paging: { next: `${url}&after=next-page`, cursors: { after: 'next-page' } } });
+      }
+      assert.equal(url.searchParams.get('after'), 'next-page');
       const other = accessToken === 'fixture-other-meta-token';
       return json({ data: [{ id: '151143397870001', name: 'Fixture Meta Page',
-        tasks: ['CREATE_CONTENT'], access_token: 'fixture-meta-page-token',
+        tasks: ['PROFILE_PLUS_CREATE_CONTENT'], access_token: 'fixture-meta-page-token',
         instagram_business_account: { id: other ? 'fixture-other-instagram-account' : 'fixture-instagram-account', username: 'fixture_instagram' } }] });
     }
     if (path.endsWith('/151143397870001')) {
@@ -214,11 +219,12 @@ globalThis.fetch = async (input, init) => {
     const id = url.searchParams.get('id');
     const external = url.searchParams.get('external_account_id');
     const platform = url.searchParams.get('platform');
+    const platforms = platform?.startsWith('in.(') ? platform.slice(4, -1).split(',') : [];
     const rows = [{ ...account, account_name: 'Fixture Page' }, ...linkedAccounts]
       .filter((row) => (!filter || filter === 'eq.' + row.user_id || (filter.startsWith('in.(') && filter.includes(row.user_id))) &&
         (!id || id === 'eq.' + row.id || (id.startsWith('in.(') && id.includes(row.id))) &&
         (!external || external === 'eq.' + row.external_account_id) &&
-        (!platform || platform === 'eq.' + row.platform));
+        (!platform || platform === 'eq.' + row.platform || platforms.includes(row.platform)));
     if (method === 'PATCH') for (const row of rows) Object.assign(row, body());
     const select = url.searchParams.get('select') || '';
     return json(rows.map((row) => {

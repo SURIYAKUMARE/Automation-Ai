@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getPlatformAdapter } from '@/integrations';
+import { FacebookOAuthError } from '@/integrations/facebook/facebook.adapter';
 import { getInstagramOAuthConfig, InstagramOAuthError } from '@/integrations/instagram/instagram.adapter';
 import { getSessionUser } from '@/lib/auth/session';
 import { matchesOAuthState, newOAuthState, oauthCookieOptions } from '@/lib/auth/oauth-state';
@@ -170,6 +171,7 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
 
     url.searchParams.set('connected', platform);
   } catch (error) {
+    if (platform === 'facebook' && error instanceof FacebookOAuthError) message = error.message;
     if (platform === 'instagram' && error instanceof InstagramOAuthError) {
       message = error.message;
       console.warn('Instagram OAuth failed', { stage: error.stage, providerCode: error.providerCode });

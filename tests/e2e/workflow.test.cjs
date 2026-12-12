@@ -229,6 +229,7 @@ test('signed-in users can connect and verify their own social accounts', { timeo
   const secondAccounts = await accounts(second);
   assert.deepEqual([...new Set(firstAccounts.map((item) => item.platform))].sort(), platforms);
   assert.deepEqual(secondAccounts.map((item) => item.platform).sort(), platforms);
+  assert.equal(secondAccounts.find((item) => item.platform === 'facebook').external_account_id, '151143397870001');
   assert.equal(firstAccounts.some((item) => secondAccounts.some((other) => other.id === item.id)), false);
   assert.equal(firstAccounts.some((item) => 'encrypted_access_token' in item), false);
   const instagram = firstAccounts.find((item) => item.platform === 'instagram');

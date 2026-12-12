@@ -1,3 +1,4 @@
+import { canPublishToMetaPage, listMetaPages, MetaPage } from '../meta-pages';
 import { MissingMetaPermissionsError, readMetaPermissions } from '../meta-permissions';
 import { PlatformAdapter, OAuthAccountOption, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
 
@@ -19,11 +20,7 @@ export class InstagramOAuthError extends Error {
   }
 }
 
-type InstagramPage = {
-  id: string;
-  name: string;
-  tasks?: string[];
-  access_token?: string;
+type InstagramPage = MetaPage & {
   instagram_business_account?: { id: string; username?: string; profile_picture_url?: string };
 };
 
@@ -113,40 +110,28 @@ export class InstagramAdapter implements PlatformAdapter {
       throw new InstagramOAuthError('permissions', 'Meta could not verify the Instagram and Facebook Page permissions. Check your access to the linked Page and try again.');
     });
 
-    // The targeted reconnect can query the known Page directly with the newly approved user token.
-    const pagePath = facebookPageId ? encodeURIComponent(facebookPageId) : 'me/accounts';
-    const pagesUrl = new URL(`https://graph.facebook.com/${version}/${pagePath}`);
-    pagesUrl.searchParams.set('fields', facebookPageId
-      ? 'id,name,access_token,instagram_business_account{id,username,profile_picture_url}'
-      : 'id,name,tasks,instagram_business_account{id,username,profile_picture_url}');
-    const pagesRes = await fetch(pagesUrl, { headers: { Authorization: 'Bearer ' + finalAccessToken }, signal: AbortSignal.timeout(12_000) });
-
-    if (!pagesRes.ok) {
+    const fields = 'id,name,access_token,instagram_business_account{id,username,profile_picture_url}';
+    let pages: InstagramPage[];
+    try {
+      if (facebookPageId) {
+        const url = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(facebookPageId)}`);
+        url.searchParams.set('fields', fields);
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${finalAccessToken}` }, signal: AbortSignal.timeout(12_000) });
+        if (!res.ok) throw new Error('Meta could not retrieve the selected Page.');
+        const page: InstagramPage = await res.json();
+        pages = page.id === facebookPageId ? [page] : [];
+      } else {
+        pages = await listMetaPages<InstagramPage>(version, `${fields},tasks`, finalAccessToken);
+      }
+    } catch {
       throw new InstagramOAuthError('pages', facebookPageId
         ? 'Meta did not allow access to the selected Facebook Page. In Meta, edit the requested access and explicitly approve that Page before finishing.'
         : 'Meta could not read your Facebook Pages. Check that the Facebook account has access to the Page linked to Instagram, then reconnect.');
     }
 
-    const pagesData = await pagesRes.json();
-    const pages: InstagramPage[] = facebookPageId ? (pagesData.id === facebookPageId ? [pagesData] : []) : (pagesData.data || []);
     const discovered: OAuthAccountOption[] = [];
     const seenIds = new Set<string>();
-
-    const eligiblePages = pages.filter((page) => page.instagram_business_account?.id);
-    // Prioritize pages where content creation/management task is explicitly granted
-    eligiblePages.sort((a, b) => {
-      const hasTask = (p: InstagramPage) =>
-        !p.tasks ||
-        p.tasks.length === 0 ||
-        p.tasks.some((t: string) =>
-          ['CREATE_CONTENT', 'MANAGE', 'ADMINISTER', 'MODERATE', 'EDIT_POSTS', 'ANALYZE'].includes(t.toUpperCase()) ||
-          t.toLowerCase().includes('content') ||
-          t.toLowerCase().includes('manage')
-        );
-      return Number(hasTask(b)) - Number(hasTask(a));
-    });
-
-    for (const page of eligiblePages) {
+    for (const page of pages.filter(canPublishToMetaPage)) {
       const ig = page.instagram_business_account;
       if (!ig?.id || seenIds.has(ig.id)) continue;
       seenIds.add(ig.id);
@@ -163,7 +148,7 @@ export class InstagramAdapter implements PlatformAdapter {
     }
 
     if (discovered.length === 0) {
-      throw new InstagramOAuthError('instagram_account', 'Meta returned no Instagram Professional account linked to the Facebook Pages you approved. Select the linked Page when reconnecting.');
+      throw new InstagramOAuthError('instagram_account', 'Meta returned no Instagram Professional account linked to an approved Page with content access. Link your Instagram account to its Facebook Page, check your content access, then reconnect and approve that Page.');
     }
 
     const [primary, ...additionalAccounts] = discovered;
