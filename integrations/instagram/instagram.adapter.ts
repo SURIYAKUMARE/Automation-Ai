@@ -180,7 +180,7 @@ export class InstagramAdapter implements PlatformAdapter {
     accessToken: string,
     isVideo: boolean
   ): Promise<{ ready: true } | { ready: false; result: PublishResult }> {
-    const deadline = Date.now() + (isVideo ? 24_000 : 6_000);
+    const deadline = Date.now() + (isVideo ? 34_000 : 6_000);
     let delay = isVideo ? 1200 : 400;
 
     while (Date.now() + delay < deadline) {
@@ -344,6 +344,7 @@ export class InstagramAdapter implements PlatformAdapter {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: containerParams.toString(),
+          signal: AbortSignal.timeout(8000),
         });
 
         if (!createRes.ok) {

@@ -24,24 +24,20 @@ export async function POST(req: NextRequest) {
       .select('id, post_id')
       .eq('user_id', user.id)
       .eq('status', 'queued')
-      .is('locked_at', null)
       .lte('run_at', nowIso)
       .order('run_at', { ascending: true })
       .limit(3);
 
     if (jobsError) throw jobsError;
 
-    const executed: { postId: string; claimed: boolean }[] = [];
-    for (const job of dueJobs || []) {
-      const res = await dispatchCampaign(db, user.id, job.post_id);
-      executed.push({ postId: job.post_id, claimed: Boolean(res?.claimed) });
-    }
-
-    const reconciled = await reconcileYouTubeProcessing(db, user.id).catch(() => []);
+    const [executed, reconciled] = await Promise.all([
+      Promise.all((dueJobs ?? []).map((job) => dispatchCampaign(db, user.id, job.post_id))),
+      reconcileYouTubeProcessing(db, user.id).catch(() => []),
+    ]);
 
     return NextResponse.json({
       success: true,
-      executedCount: executed.filter((item) => item.claimed).length,
+      executedCount: executed.filter((item) => item?.claimed).length,
       reconciledCount: reconciled.filter(Boolean).length,
     });
   } catch {

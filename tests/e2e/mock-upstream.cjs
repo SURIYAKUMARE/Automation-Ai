@@ -205,7 +205,11 @@ globalThis.fetch = async (input, init) => {
     return json(automation);
   }
   if (path === '/rest/v1/brand_profiles') return json([]);
-  if (path === '/rest/v1/notifications' || path === '/rest/v1/publishing_jobs') return json([]);
+  if (path === '/rest/v1/publishing_jobs') {
+    if (url.searchParams.has('locked_at')) return json({ code: '42703', message: 'column publishing_jobs.locked_at does not exist' }, 400);
+    return json([]);
+  }
+  if (path === '/rest/v1/notifications') return json([]);
   if (path === '/rest/v1/social_accounts') {
     if (method === 'POST') {
       const row = body();

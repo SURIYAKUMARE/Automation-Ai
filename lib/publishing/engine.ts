@@ -312,7 +312,9 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
         const status = ambiguous || result.processing ? 'processing' : result.success ? 'published' : reconnect ? 'reauthorization_required' : 'failed';
         const message = ambiguous ? 'Provider outcome is unknown. Check the destination before posting again.' :
           result.processing ? 'YouTube accepted the upload and is still processing it.' :
-          limited ? 'Provider rate limit reached.' : stagingFailure ? 'Temporary failure while preparing the media.' :
+          limited ? 'Provider rate limit reached.' :
+          result.errorCode === 'IG_CONTAINER_NOT_READY' ? 'Instagram is still preparing the media. SocialSync will retry if attempts remain.' :
+          stagingFailure ? 'Temporary failure while preparing the media.' :
           reconnect ? 'Reconnect the destination and retry.' :
           result.success ? null : (result.errorMessage || result.actionRequired || (result.errorCode
             ? 'Provider rejected this post (' + result.errorCode + '). Check permissions and media requirements.'

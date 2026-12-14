@@ -85,6 +85,8 @@ test('production HTTP workflow with mocked providers', { timeout: 55_000 }, asyn
   assert.ok(callback.headers.getSetCookie().some((value) => value.startsWith('socialsync_session=')));
   const login = await request('/api/auth/login', { json: { email: 'fixture@test.invalid', password: 'fixture-password' } });
   cookie = login.headers.get('set-cookie').split(';')[0];
+  const due = await request('/api/scheduler/run-due', { method: 'POST' });
+  assert.deepEqual(await due.json(), { success: true, executedCount: 0, reconciledCount: 0 });
   const oauth = await request('/api/oauth/facebook', { status: 307 });
   const consent = new URL(oauth.headers.get('location'));
   assert.ok(consent.searchParams.get('state'));
