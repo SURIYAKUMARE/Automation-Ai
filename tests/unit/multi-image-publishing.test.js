@@ -145,6 +145,20 @@ test('InstagramAdapter maps Meta error code 190 to _401 and routes to graph.inst
   assert.deepEqual(hosts, ['graph.instagram.com']);
 });
 
+test('Instagram classifies a container request timeout as a retryable preparation failure', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.match(new URL(url).pathname, /\/media$/);
+    throw new DOMException('Timed out', 'TimeoutError');
+  });
+  const result = await new InstagramAdapter().publish({
+    accessToken: 'test-token', accountId: 'test-account', text: 'A sample video',
+    mediaUrl: 'https://example.com/sample.mp4', mediaType: 'video',
+  });
+  assert.equal(result.success, false);
+  assert.equal(result.errorCode, 'IG_CONTAINER_FAILED_503');
+  assert.equal(request.mock.callCount(), 1);
+});
+
 test('Instagram retries the same prepared container after Meta explicitly declines it with code 9007', async (t) => {
   let created = 0;
   const submissions = [];

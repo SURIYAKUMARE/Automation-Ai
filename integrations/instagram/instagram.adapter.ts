@@ -345,7 +345,11 @@ export class InstagramAdapter implements PlatformAdapter {
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: containerParams.toString(),
           signal: AbortSignal.timeout(8000),
-        });
+        }).catch(() => null);
+
+        if (!createRes) {
+          return { success: false, errorCode: 'IG_CONTAINER_FAILED_503', errorMessage: 'Instagram did not respond while preparing the media.' };
+        }
 
         if (!createRes.ok) {
           const errJson = await createRes.json().catch(() => ({}));
