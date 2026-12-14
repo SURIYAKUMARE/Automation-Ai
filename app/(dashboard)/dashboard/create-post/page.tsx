@@ -229,6 +229,7 @@ export default function CreatePostPage() {
   const [isConvertingVideo, setIsConvertingVideo] = React.useState(false);
   const [targetPhotoFormat, setTargetPhotoFormat] = React.useState<"jpeg" | "png">("jpeg");
   const [uploadPublishing, setUploadPublishing] = React.useState(false);
+  const [publishNextUpload, setPublishNextUpload] = React.useState(false);
   const [autoUploadFailed, setAutoUploadFailed] = React.useState(false);
   const [mentionInput, setMentionInput] = React.useState("");
   const [showMentionBar, setShowMentionBar] = React.useState(false);
@@ -615,6 +616,8 @@ export default function CreatePostPage() {
 
   const chooseFiles = async (rawFiles: File[], append = false) => {
     if (!rawFiles.length || isGenerating || isPublishing) return;
+    const publishThisUpload = uploadPublishing && publishNextUpload && !draftId && !append && rawFiles.length === 1;
+    if (!append) setPublishNextUpload(false);
 
     const firstVid = rawFiles.find((f) => f.type.startsWith("video/"));
     if (firstVid) {
@@ -648,7 +651,7 @@ export default function CreatePostPage() {
         name: firstVid.name,
       }]);
       toast("Video attached: YouTube, Instagram Reels, Facebook, LinkedIn & WhatsApp ready!", { icon: "🎬", duration: 3500 });
-      if (uploadPublishing && !draftId) void publishUpload(firstVid);
+      if (publishThisUpload) void publishUpload(firstVid);
       else if (autoGenerate) {
         destinationChosen.current = true;
         void handleGenerateAI([firstVid], targetPlatforms);
@@ -727,7 +730,7 @@ export default function CreatePostPage() {
       );
     }
 
-    if (uploadPublishing && !draftId && combined.length === 1 && combined[0].file) {
+    if (publishThisUpload && combined.length === 1 && combined[0].file) {
       void publishUpload(combined[0].file);
     } else if (autoGenerate) {
       destinationChosen.current = true;
@@ -1532,6 +1535,23 @@ export default function CreatePostPage() {
                 <span>Auto-generate captions</span>
               </label>
             </div>
+
+            {!draftId && (
+              <div className="space-y-2">
+                <UploadPublishingSettings onEnabledChange={setUploadPublishing} busy={isPublishing || isGenerating} />
+                {uploadPublishing && (
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={publishNextUpload}
+                      disabled={isPublishing || isGenerating}
+                      onChange={(event) => setPublishNextUpload(event.target.checked)}
+                    />
+                    Publish the next single-file upload to the saved destinations
+                  </label>
+                )}
+              </div>
+            )}
 
             {/* Explicit Choice: Photo Card vs Video Card */}
             <div className="grid grid-cols-2 gap-2.5">

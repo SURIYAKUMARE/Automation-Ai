@@ -56,7 +56,7 @@ export function UploadPublishingSettings({ onEnabledChange, busy }: { onEnabledC
   const savedDestinations = settings?.account_ids.map((id) => accounts.find((account) => account.id === id)?.account_name || "Disconnected account") || [];
   return <details className="rounded-xl border bg-card p-4">
     <summary className="cursor-pointer text-sm font-semibold">Publish automatically on upload{settings?.enabled ? " · On" : ""}</summary>
-    <p className="mt-2 text-sm text-muted-foreground">Once enabled here, choosing a file uploads it, generates captions, and queues it for the saved destinations without another confirmation.</p>
+    <p className="mt-2 text-sm text-muted-foreground">In Create Post, select the option to publish the next single-file upload. SocialSync generates captions and queues that file for the saved destinations.</p>
     {settings?.enabled && <p className="mt-2 text-sm">Active destinations · {savedDestinations.join(", ")}</p>}
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     {settings && <fieldset disabled={saving || busy} className="mt-3 space-y-3">
