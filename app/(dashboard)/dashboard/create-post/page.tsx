@@ -230,7 +230,7 @@ export default function CreatePostPage() {
   const [targetPhotoFormat, setTargetPhotoFormat] = React.useState<"jpeg" | "png">("jpeg");
   const [uploadPublishing, setUploadPublishing] = React.useState(false);
   const [publishNextUpload, setPublishNextUpload] = React.useState(false);
-  const [autoUploadFailed, setAutoUploadFailed] = React.useState(false);
+  const [autoUploadError, setAutoUploadError] = React.useState<string | null>(null);
   const [mentionInput, setMentionInput] = React.useState("");
   const [showMentionBar, setShowMentionBar] = React.useState(false);
   const uploadRequest = React.useRef<XMLHttpRequest | null>(null);
@@ -584,25 +584,33 @@ export default function CreatePostPage() {
 
   async function publishUpload(file: File) {
     setIsPublishing(true);
-    setAutoUploadFailed(false);
+    setAutoUploadError(null);
     const notice = toast.loading("Uploading and validating file...");
     try {
       const mediaAssetId = await storeFile(file);
       toast.loading("Analyzing your upload and queuing the post...", { id: notice });
-      const response = await fetch("/api/automation/uploads", {
+      const queueUpload = () => fetch("/api/automation/uploads", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mediaAssetId }),
-        signal: AbortSignal.timeout(120_000),
+        body: JSON.stringify({ mediaAssetId }), signal: AbortSignal.timeout(120_000),
       });
+      let response = await queueUpload().catch((error: unknown) => {
+        if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")) return null;
+        throw error;
+      });
+      if (!response || response.status >= 500) {
+        toast.loading("Retrying analysis of your stored upload...", { id: notice });
+        response = await queueUpload();
+      }
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.post?.id) throw new Error(data?.error || "Could not confirm the post was queued. Check History or retry the attached upload.");
       toast.success(data.duplicate ? "This upload already exists in publishing history" : "Post queued. Follow its progress in History.", { id: notice });
       router.push(`/dashboard/history?post=${encodeURIComponent(data.post.id)}`);
     } catch (error) {
-      setAutoUploadFailed(true);
       const timedOut = error instanceof DOMException && error.name === "TimeoutError";
-      toast.error(timedOut ? "Upload analysis timed out. Check History or retry the attached upload." :
-        error instanceof Error ? error.message : "Automatic publishing failed", { id: notice });
+      const message = timedOut ? "Upload analysis timed out. Check History or retry the attached upload." :
+        error instanceof Error ? error.message : "Automatic publishing failed";
+      setAutoUploadError(message);
+      toast.error(message, { id: notice });
     } finally {
       setIsPublishing(false);
     }
@@ -623,7 +631,7 @@ export default function CreatePostPage() {
         toast("Attached video alone (social networks do not mix photos and video in the same carousel).", { icon: "🎬" });
       }
       clearGeneratedCaptions();
-      setAutoUploadFailed(false);
+      setAutoUploadError(null);
       const basePlatforms = selectedPlatforms.length ? selectedPlatforms : [activeTab];
       const targetPlatforms = connectedPlatforms.includes("youtube") && !basePlatforms.includes("youtube")
         ? [...basePlatforms, "youtube" as ActivePlatform]
@@ -673,7 +681,7 @@ export default function CreatePostPage() {
     }
 
     if (!append) clearGeneratedCaptions();
-    setAutoUploadFailed(false);
+    setAutoUploadError(null);
 
     const newEntries: SelectedMediaEntry[] = [];
     for (let idx = 0; idx < acceptedImages.length; idx++) {
@@ -1544,11 +1552,14 @@ export default function CreatePostPage() {
                     Publish the next single-file upload to the saved destinations
                   </label>
                 )}
-                {uploadPublishing && autoUploadFailed && mediaItems.length === 1 && mediaItems[0].file && (
-                  <Button type="button" variant="outline" disabled={isPublishing || isGenerating}
-                    onClick={() => { const file = mediaItems[0]?.file; if (file) void publishUpload(file); }}>
-                    Retry automatic publishing
-                  </Button>
+                {uploadPublishing && autoUploadError && mediaItems.length === 1 && mediaItems[0].file && (
+                  <div role="alert" className="space-y-2">
+                    <p className="text-xs text-destructive">{autoUploadError}</p>
+                    <Button type="button" variant="outline" disabled={isPublishing || isGenerating}
+                      onClick={() => { const file = mediaItems[0]?.file; if (file) void publishUpload(file); }}>
+                      Retry automatic publishing
+                    </Button>
+                  </div>
                 )}
               </div>
             )}
