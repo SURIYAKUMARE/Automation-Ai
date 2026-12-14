@@ -588,27 +588,21 @@ export default function CreatePostPage() {
     const notice = toast.loading("Uploading and validating file...");
     try {
       const mediaAssetId = await storeFile(file);
-      toast.loading("Queuing and publishing to channels...", { id: notice });
+      toast.loading("Analyzing your upload and queuing the post...", { id: notice });
       const response = await fetch("/api/automation/uploads", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mediaAssetId }),
+        signal: AbortSignal.timeout(120_000),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      if (!data.duplicate && data.post?.id) {
-        await fetch("/api/posts/publish", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ postId: data.post.id }),
-        }).catch(() => {});
-      }
-      toast.success(data.duplicate ? "This upload already exists in publishing history" : "Post published/queued for connected channels", { id: notice });
-      router.push("/dashboard/history");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.post?.id) throw new Error(data?.error || "Could not confirm the post was queued. Check History or retry the attached upload.");
+      toast.success(data.duplicate ? "This upload already exists in publishing history" : "Post queued. Follow its progress in History.", { id: notice });
+      router.push(`/dashboard/history?post=${encodeURIComponent(data.post.id)}`);
     } catch (error) {
       setAutoUploadFailed(true);
-      toast.error(error instanceof Error ? error.message : "Automatic publishing failed", { id: notice });
-      const platforms = selectedPlatforms.length ? selectedPlatforms : [activeTab];
-      void handleGenerateAI([file], platforms);
+      const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+      toast.error(timedOut ? "Upload analysis timed out. Check History or retry the attached upload." :
+        error instanceof Error ? error.message : "Automatic publishing failed", { id: notice });
     } finally {
       setIsPublishing(false);
     }
@@ -1549,6 +1543,12 @@ export default function CreatePostPage() {
                     />
                     Publish the next single-file upload to the saved destinations
                   </label>
+                )}
+                {uploadPublishing && autoUploadFailed && mediaItems.length === 1 && mediaItems[0].file && (
+                  <Button type="button" variant="outline" disabled={isPublishing || isGenerating}
+                    onClick={() => { const file = mediaItems[0]?.file; if (file) void publishUpload(file); }}>
+                    Retry automatic publishing
+                  </Button>
                 )}
               </div>
             )}

@@ -291,7 +291,7 @@ test('placeholder credentials report a configuration error on both sign-in metho
   assert.equal(new URL(google.headers.get('location'), origin).href, origin + '/login?error=google_configuration');
 });
 
-test('approved upload automation analyzes original bytes and queues only once', { timeout: 55_000 }, async (t) => {
+test('approved upload automation analyzes original bytes and dispatches without a second request', { timeout: 55_000 }, async (t) => {
   const { origin, workerSecret } = await startApp(t);
   const login = await fetch(origin + '/api/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -315,6 +315,15 @@ test('approved upload automation analyzes original bytes and queues only once', 
   await json('/api/automation/upload-settings', { ...settings, acknowledged: true }, 200, 'PUT');
   const queued = await json('/api/automation/uploads', { mediaAssetId: asset.id }, 202);
   assert.equal(queued.post.status, 'approved');
+  let saved;
+  for (let check = 0; check < 20; check++) {
+    const history = await fetch(origin + '/api/posts?post=' + queued.post.id, { headers: { Cookie: cookie } });
+    assert.equal(history.status, 200);
+    saved = (await history.json()).posts?.find((post) => post.id === queued.post.id);
+    if (saved?.status === 'published') break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(saved?.status, 'published');
   const duplicate = await json('/api/automation/uploads', { mediaAssetId: asset.id }, 200);
   assert.equal(duplicate.post.id, queued.post.id);
   assert.equal(duplicate.duplicate, true);
@@ -324,7 +333,6 @@ test('approved upload automation analyzes original bytes and queues only once', 
     assert.equal(response.status, 200, JSON.stringify(json));
     return json;
   };
-  assert.equal((await worker()).executedCount, 1);
   assert.equal((await worker()).executedCount, 0);
 });
 
