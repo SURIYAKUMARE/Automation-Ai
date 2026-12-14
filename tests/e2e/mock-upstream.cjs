@@ -70,6 +70,7 @@ globalThis.fetch = async (input, init) => {
     }
     if (process.env.TEST_PHOTO_CAPTIONS === '1') {
       assert.doesNotMatch(parts[0].text, /enterprise software launch/i);
+      assert.match(parts[0].text, /long caption of 180–280 words across 3–5 paragraphs/);
       const pixels = await require('sharp')(Buffer.from(images[0].inlineData.data, 'base64')).stats();
       const color = pixels.channels[0].mean > pixels.channels[2].mean ? 'red' : 'blue';
       const summary = 'A ' + color + ' poster';

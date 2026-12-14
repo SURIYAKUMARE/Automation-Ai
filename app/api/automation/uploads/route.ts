@@ -51,6 +51,7 @@ export async function POST(req: NextRequest) {
     const media = await prepareStoredMedia(Buffer.from(await file.arrayBuffer()), asset.mime_type);
     const result = await generateSocialContent({
       ...media, targetPlatforms: platforms, language: settings.language, tone: 'Professional',
+      captionLength: 'detailed',
       brand: asset.media_type === 'video' ? access.brand : null,
     });
     const variants = platforms.map((platform) => {

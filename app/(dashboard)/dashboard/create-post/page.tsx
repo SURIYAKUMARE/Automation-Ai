@@ -192,7 +192,6 @@ export default function CreatePostPage() {
   const [topicPrompt, setTopicPrompt] = React.useState("");
   const [language, setLanguage] = React.useState<"English" | "Tamil" | "Tanglish">("English");
   const [tone, setTone] = React.useState<SupportedTone>("Professional");
-  const [captionLength, setCaptionLength] = React.useState<"short" | "standard" | "detailed">("standard");
   const [hashtagLimit, setHashtagLimit] = React.useState(8);
   const [summary, setSummary] = React.useState("");
   const [review, setReview] = React.useState(false);
@@ -939,7 +938,7 @@ export default function CreatePostPage() {
           userPrompt: effectivePrompt,
           language,
           tone,
-          captionLength,
+          captionLength: "detailed",
           hashtagLimit,
           includeCampusHashtags: autoIncludeRathinamTags,
           targetPlatforms,
@@ -1940,7 +1939,7 @@ export default function CreatePostPage() {
                 <span>Auto-include <span className="font-mono text-indigo-600 dark:text-indigo-400">#RathinamTechnicalCampus</span> hashtags</span>
               </label>
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="text-xs">
                 <div className="space-y-1">
                   <label className="text-[10px] font-medium text-muted-foreground">Tone</label>
                   <select
@@ -1951,18 +1950,6 @@ export default function CreatePostPage() {
                     {["Professional", "Friendly", "Viral-style", "Motivational", "Educational", "Marketing"].map((t) => (
                       <option key={t}>{t}</option>
                     ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-medium text-muted-foreground">Length</label>
-                  <select
-                    value={captionLength}
-                    onChange={(e) => setCaptionLength(e.target.value as any)}
-                    className="w-full rounded-md border border-border bg-background p-1.5 text-xs text-foreground"
-                  >
-                    <option value="detailed">Large / In-Depth Story (300-500 words)</option>
-                    <option value="standard">Standard / Multi-Paragraph (180-280 words)</option>
-                    <option value="short">Short & Punchy (70-120 words)</option>
                   </select>
                 </div>
               </div>

@@ -25,7 +25,7 @@ const Generate = z.object({
   isMediaVideo: z.boolean().default(false),
   targetPlatforms: z.array(aiPlatformSchema).min(1).max(5).optional(),
   alternatives: z.boolean().default(false),
-  captionLength: z.enum(['short', 'standard', 'detailed']).default('standard'),
+  captionLength: z.enum(['short', 'standard', 'detailed']).default('detailed'),
   hashtagLimit: z.number().int().min(0).max(30).optional(),
   includeCampusHashtags: z.boolean().default(false),
 });

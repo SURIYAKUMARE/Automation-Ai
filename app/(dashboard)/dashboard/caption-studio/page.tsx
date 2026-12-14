@@ -145,6 +145,7 @@ export default function AICaptionStudioPage() {
           userPrompt: attachedFiles?.length ? undefined : userPrompt.trim() || undefined,
           language,
           tone,
+          captionLength: "detailed",
           ...media,
           alternatives: true,
         }),

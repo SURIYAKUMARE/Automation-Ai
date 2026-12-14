@@ -1,9 +1,20 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
+const { registerHooks } = require('node:module');
+const { pathToFileURL } = require('node:url');
 const { matchesOAuthState, newOAuthState } = require('../../lib/auth/oauth-state.ts');
 const { encryptToken, decryptToken } = require('../../lib/security/encryption.ts');
+const aliasHook = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@/lib/publishing/compatibility') {
+      return nextResolve(pathToFileURL(require.resolve('../../lib/publishing/compatibility.ts')).href, context);
+    }
+    return nextResolve(specifier, context);
+  },
+});
 const { GeminiAnalysisResultSchema, generateSocialContent } = require('../../lib/ai/gemini.ts');
+aliasHook.deregister();
 
 test('OAuth state matches only the browser-bound value', () => {
   const state = newOAuthState();
