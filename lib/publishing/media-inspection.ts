@@ -25,6 +25,12 @@ export function resolveBinaryPath(name: 'ffmpeg' | 'ffprobe'): string {
       if (existsSync(tool)) return tool;
     }
   }
+  const modules = join(process.cwd(), 'node_modules');
+  const executable = process.platform === 'win32' ? `${name}.exe` : name;
+  const bundled = name === 'ffmpeg'
+    ? join(modules, 'ffmpeg-static', executable)
+    : join(modules, '@ffprobe-installer', `${process.platform}-${process.arch}`, executable);
+  if (existsSync(bundled)) return bundled;
   return name;
 }
 
@@ -235,16 +241,11 @@ export async function prepareStoredMedia(bytes: Buffer, mime: string) {
     return { mediaBuffer, mimeType: 'image/jpeg' };
   }
   return withLocalVideo(bytes, async (file) => {
-    try {
-      const video = await probeVideo(file, mime);
-      const mediaFrames: Buffer[] = [];
-      for (const position of [0.15, 0.5, 0.85]) {
-        const f = await frame(file, position * video.duration).catch(() => null);
-        if (f) mediaFrames.push(f);
-      }
-      return { mediaFrames, isMediaVideo: true };
-    } catch {
-      return { mediaFrames: [], isMediaVideo: true };
+    const video = await probeVideo(file, mime);
+    const mediaFrames: Buffer[] = [];
+    for (const position of [0.15, 0.5, 0.85]) {
+      mediaFrames.push(await frame(file, position * video.duration));
     }
+    return { mediaFrames, isMediaVideo: true };
   });
 }

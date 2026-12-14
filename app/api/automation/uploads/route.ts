@@ -4,7 +4,7 @@ import { generateSocialContent, MediaGroundingError } from '@/lib/ai/gemini';
 import { stringToUuid } from '@/lib/auth/session';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isOwnedStoragePath, mediaSizeLimit } from '@/lib/publishing/media';
-import { MediaToolsError, prepareStoredMedia } from '@/lib/publishing/media-inspection';
+import { InvalidMediaError, MediaToolsError, prepareStoredMedia } from '@/lib/publishing/media-inspection';
 import { postIdSchema, platformSchema } from '@/lib/publishing/campaign';
 import { mediaCompatibilityError, captionLimits } from '@/lib/publishing/compatibility';
 
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, post, source: result.source }, { status: 202 });
   } catch (error) {
     console.error('Upload automation caught error:', error);
-    if (error instanceof MediaGroundingError || error instanceof MediaToolsError) {
+    if (error instanceof MediaGroundingError || error instanceof MediaToolsError || error instanceof InvalidMediaError) {
       return NextResponse.json({ error: error.message }, { status: 422 });
     }
     const message = error instanceof Error ? error.message : 'Could not analyze and queue this upload';
