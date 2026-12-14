@@ -371,28 +371,20 @@ export class InstagramAdapter implements PlatformAdapter {
         access_token: accessToken,
       });
 
-      const publishContainer = () => fetch(`${baseUrl}/${accountId}/media_publish`, {
+      const publishRes = await fetch(`${baseUrl}/${accountId}/media_publish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: publishParams.toString(),
         signal: AbortSignal.timeout(8000),
       });
-      let publishRes = await publishContainer();
-      let publishData = await publishRes.json().catch(() => ({}));
-
-      // Meta explicitly declined this request. Give the same container time to become available.
-      if (!publishRes.ok && publishData.error?.code === 9007) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        publishRes = await publishContainer();
-        publishData = await publishRes.json().catch(() => ({}));
-      }
+      const publishData = await publishRes.json().catch(() => ({}));
 
       if (!publishRes.ok) {
         const isAuth = publishRes.status === 401 || publishData.error?.code === 190;
         return {
           success: false,
           errorCode: isAuth ? 'IG_PUBLISH_FAILED_401' : publishData.error?.code === 9007
-            ? 'IG_CONTAINER_NOT_READY' : `IG_PUBLISH_FAILED_${publishRes.status}`,
+            ? 'IG_PUBLISH_EXCEPTION' : `IG_PUBLISH_FAILED_${publishRes.status}`,
           errorMessage: publishData.error?.message || 'Instagram final publish execution failed.',
           rawResponse: publishData,
         };

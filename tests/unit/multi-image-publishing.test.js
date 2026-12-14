@@ -159,7 +159,7 @@ test('Instagram classifies a container request timeout as a retryable preparatio
   assert.equal(request.mock.callCount(), 1);
 });
 
-test('Instagram retries the same prepared container after Meta explicitly declines it with code 9007', async (t) => {
+test('Instagram does not resubmit after an uncertain media publish response', async (t) => {
   let created = 0;
   const submissions = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -170,21 +170,22 @@ test('Instagram retries the same prepared container after Meta explicitly declin
     }
     if (pathname.endsWith('/media_publish')) {
       submissions.push(new URLSearchParams(options.body).get('creation_id'));
-      if (submissions.length === 1) return Response.json({ error: { code: 9007 } }, { status: 400 });
-      return Response.json({ id: 'published-sample' });
+      return Response.json({ error: { code: 9007 } }, { status: 400 });
     }
     if (searchParams.has('fields') && searchParams.get('fields').startsWith('status_code')) {
       return Response.json({ status_code: 'FINISHED' });
     }
-    return Response.json({ permalink: 'https://www.instagram.com/p/sample/' });
+    assert.fail('A permalink must only be requested when Instagram returns a media ID');
   });
   const result = await new InstagramAdapter().publish({
     accessToken: 'test-token', accountId: 'test-account', text: 'A sample photo',
     mediaUrl: 'https://example.com/sample.jpg', mediaType: 'image',
   });
-  assert.equal(result.externalPostId, 'published-sample');
+  assert.equal(result.success, false);
+  assert.equal(result.errorCode, 'IG_PUBLISH_EXCEPTION');
+  assert.equal(result.externalPostId, undefined);
   assert.equal(created, 1);
-  assert.deepEqual(submissions, ['sample-container', 'sample-container']);
+  assert.deepEqual(submissions, ['sample-container']);
 });
 
 test('FacebookAdapter uploads unpublished photos and creates a multi-photo feed post', async (t) => {
