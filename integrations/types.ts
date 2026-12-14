@@ -42,6 +42,7 @@ export interface PublishRequest {
   accessToken: string;
   accountId: string;
   metadata?: Record<string, any>;
+  onInstagramSubmit?: (containerId: string) => Promise<void>;
 }
 
 export interface PublishResult {

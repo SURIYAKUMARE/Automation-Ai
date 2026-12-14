@@ -6,6 +6,7 @@ import { signMedia } from '@/lib/publishing/media';
 import { resolvePostMediaAssetIds } from '@/lib/publishing/campaign-media';
 import { ensureInstagramCompliantImageUrl, transcodeVideoToMp4WithFFmpeg } from '@/lib/publishing/media-normalization';
 import { SocialPlatform } from '@/types';
+import { instagramSubmission } from '@/lib/publishing/instagram-receipt';
 
 type Database = ReturnType<typeof createAdminClient>;
 export interface ClaimedJob {
@@ -213,7 +214,7 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
     .map(async (target: { id: string; platform: SocialPlatform; account: Account | null }) => {
       try {
         const claimed = await db.from('post_targets').update({ status: 'publishing', updated_at: new Date().toISOString() })
-          .eq('id', target.id).eq('post_id', post.id).in('status', eligible).select('id').maybeSingle();
+          .eq('id', target.id).eq('post_id', post.id).is('external_post_id', null).in('status', eligible).select('id').maybeSingle();
         if (claimed.error) throw claimed.error;
         if (!claimed.data) return false;
 
@@ -224,6 +225,7 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
         let result: PublishResult = { success: false, errorMessage: 'An approved platform caption is required.' };
         let ambiguous = false;
         let stagingFailure = false;
+        let pendingInstagramReceipt: string | undefined;
         if (variant && variant.caption && (post.publishing_mode === 'automatic' || variant.is_approved)) {
           if (!account || account.user_id !== job.user_id || account.status !== 'active' || account.platform !== platform) {
             result = { success: false, errorCode: 'RECONNECT', errorMessage: 'Reconnect the destination account before retrying.' };
@@ -264,6 +266,14 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
                   mediaItems: platformMediaItems.length > 0 ? platformMediaItems : undefined,
                   accountId: account.external_account_id,
                   metadata: account.metadata,
+                  onInstagramSubmit: platform === 'instagram' ? async (containerId: string) => {
+                    // Reserve the Instagram container as a provisional provider receipt before the final POST.
+                    const receipt = instagramSubmission(containerId, text);
+                    const saved = await db.from('post_targets').update({ external_post_id: receipt, updated_at: new Date().toISOString() })
+                      .eq('id', target.id).eq('post_id', post.id).eq('social_account_id', account.id).eq('status', 'publishing').select('id').maybeSingle();
+                    if (saved.error || !saved.data) throw new Error('Could not save the Instagram submission before publishing.');
+                    pendingInstagramReceipt = receipt;
+                  } : undefined,
                 };
                 try {
                   result = await getPlatformAdapter(platform).publish({
@@ -310,7 +320,9 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
         const retryable = limited || stagingFailure;
         const reconnect = result.errorCode === 'RECONNECT' || result.errorCode?.endsWith('_401');
         const status = ambiguous || result.processing ? 'processing' : result.success ? 'published' : reconnect ? 'reauthorization_required' : 'failed';
-        const message = ambiguous ? 'Provider outcome is unknown. Check the destination before posting again.' :
+        const message = platform === 'instagram' && ((pendingInstagramReceipt && ambiguous) || result.processing)
+          ? 'Checking Instagram for the live post link. The video will not be submitted again.' :
+          ambiguous ? 'Provider outcome is unknown. Check the destination before posting again.' :
           result.processing ? 'YouTube accepted the upload and is still processing it.' :
           limited ? 'Provider rate limit reached.' :
           result.errorCode === 'IG_CONTAINER_NOT_READY' ? 'Instagram is still preparing the media. SocialSync will retry if attempts remain.' :
@@ -322,7 +334,7 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
         const recorded = await db.rpc('record_publishing_result', {
           job: job.id, target_id: target.id, result: {
             status, error_code: result.errorCode, error_message: message, retryable,
-            external_post_id: result.externalPostId, external_post_url: result.externalPostUrl,
+            external_post_id: result.externalPostId || (ambiguous ? pendingInstagramReceipt : undefined), external_post_url: result.externalPostUrl,
           },
         });
         if (recorded.error) throw recorded.error;

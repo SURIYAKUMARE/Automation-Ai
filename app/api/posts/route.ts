@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getSessionUser } from '@/lib/auth/session';
 import { postIdSchema } from '@/lib/publishing/campaign';
 import { reconcileYouTubeProcessing } from '@/lib/publishing/youtube-processing';
+import { reconcileInstagramProcessing } from '@/lib/publishing/instagram-processing';
 import { supportsMultiMediaColumn } from '@/lib/publishing/campaign-media';
 
 export async function GET(req: NextRequest) {
@@ -50,13 +51,19 @@ export async function GET(req: NextRequest) {
 
     if (error) return NextResponse.json({ error: 'Could not load posts' }, { status: 503 });
 
-    const stale = Date.now() - 60_000;
-    if (posts?.some((entry) => entry.post_targets?.some((target: {
+    const needsCheck = (platform: string, age: number) => posts?.some((entry) => entry.post_targets?.some((target: {
       platform: string; status: string; external_post_id?: string; updated_at: string;
-    }) => target.platform === 'youtube' && target.status === 'processing' &&
-      target.external_post_id && Date.parse(target.updated_at) <= stale))) {
+    }) => target.platform === platform && target.external_post_id &&
+      ((target.status === 'processing' && Date.parse(target.updated_at) <= Date.now() - age) ||
+       (platform === 'instagram' && target.status === 'publishing' && Date.parse(target.updated_at) <= Date.now() - 95_000))));
+    const checkYouTube = needsCheck('youtube', 60_000);
+    const checkInstagram = needsCheck('instagram', 12_000);
+    if (checkYouTube || checkInstagram) {
       after(async () => {
-        await reconcileYouTubeProcessing(supabase, userId).catch(() => {});
+        await Promise.allSettled([
+          checkYouTube && reconcileYouTubeProcessing(supabase, userId),
+          checkInstagram && reconcileInstagramProcessing(supabase, userId),
+        ]);
       });
     }
 

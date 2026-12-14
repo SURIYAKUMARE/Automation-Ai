@@ -3,6 +3,7 @@ import { getSessionUser } from '@/lib/auth/session';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { dispatchCampaign } from '@/lib/publishing/engine';
 import { reconcileYouTubeProcessing } from '@/lib/publishing/youtube-processing';
+import { reconcileInstagramProcessing } from '@/lib/publishing/instagram-processing';
 
 export const maxDuration = 60;
 
@@ -30,15 +31,16 @@ export async function POST(req: NextRequest) {
 
     if (jobsError) throw jobsError;
 
-    const [executed, reconciled] = await Promise.all([
+    const [executed, youtube, instagram] = await Promise.all([
       Promise.all((dueJobs ?? []).map((job) => dispatchCampaign(db, user.id, job.post_id))),
       reconcileYouTubeProcessing(db, user.id).catch(() => []),
+      reconcileInstagramProcessing(db, user.id).catch(() => []),
     ]);
 
     return NextResponse.json({
       success: true,
       executedCount: executed.filter((item) => item?.claimed).length,
-      reconciledCount: reconciled.filter(Boolean).length,
+      reconciledCount: [...youtube, ...instagram].filter(Boolean).length,
     });
   } catch {
     return NextResponse.json({ error: 'Could not process due jobs' }, { status: 503 });

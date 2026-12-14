@@ -36,6 +36,7 @@ function loadTs(filePath) {
 }
 
 const { InstagramAdapter } = loadTs('integrations/instagram/instagram.adapter.ts');
+const { fetchInstagramReceipt, instagramSubmission } = loadTs('lib/publishing/instagram-receipt.ts');
 
 test('Instagram OAuth uses its own Meta app and replaces scopes with the business configuration', (t) => {
   const values = {
@@ -162,6 +163,7 @@ test('Instagram classifies a container request timeout as a retryable preparatio
 test('Instagram does not resubmit after an uncertain media publish response', async (t) => {
   let created = 0;
   const submissions = [];
+  const checkpointed = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const { pathname, searchParams } = new URL(url);
     if (pathname.endsWith('/media')) {
@@ -169,6 +171,7 @@ test('Instagram does not resubmit after an uncertain media publish response', as
       return Response.json({ id: 'sample-container' });
     }
     if (pathname.endsWith('/media_publish')) {
+      assert.deepEqual(checkpointed, ['sample-container']);
       submissions.push(new URLSearchParams(options.body).get('creation_id'));
       return Response.json({ error: { code: 9007 } }, { status: 400 });
     }
@@ -180,12 +183,31 @@ test('Instagram does not resubmit after an uncertain media publish response', as
   const result = await new InstagramAdapter().publish({
     accessToken: 'test-token', accountId: 'test-account', text: 'A sample photo',
     mediaUrl: 'https://example.com/sample.jpg', mediaType: 'image',
+    onInstagramSubmit: async (containerId) => { checkpointed.push(containerId); },
   });
   assert.equal(result.success, false);
   assert.equal(result.errorCode, 'IG_PUBLISH_EXCEPTION');
   assert.equal(result.externalPostId, undefined);
   assert.equal(created, 1);
   assert.deepEqual(submissions, ['sample-container']);
+});
+
+test('Instagram resolves a published container by an unambiguous caption and time using read-only calls', async (t) => {
+  const now = Date.parse('2026-12-14T10:43:50Z');
+  const receipt = instagramSubmission('12345', 'Original caption\n\n#Reels', now);
+  const item = { id: '24680', caption: 'Original caption\n#Reels', permalink: 'https://www.instagram.com/reel/Sample_1/', timestamp: '2026-12-14T10:43:53Z' };
+  let ambiguous = false;
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.method, undefined);
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    if (new URL(url).pathname.endsWith('/12345')) return Response.json({ status_code: 'PUBLISHED' });
+    return Response.json({ data: ambiguous ? [item, { ...item, id: '24681' }] : [item] });
+  });
+  const result = await fetchInstagramReceipt('https://graph.facebook.com/v23.0', '123', 'test-token', receipt);
+  assert.deepEqual(result, { id: '24680', permalink: item.permalink, publishedAt: '2026-12-14T10:43:53.000Z' });
+  ambiguous = true;
+  assert.equal(await fetchInstagramReceipt('https://graph.facebook.com/v23.0', '123', 'test-token', receipt), undefined);
+  assert.equal(fetchMock.mock.callCount(), 4);
 });
 
 test('FacebookAdapter uploads unpublished photos and creates a multi-photo feed post', async (t) => {

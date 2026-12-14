@@ -1,4 +1,5 @@
 import { canPublishToMetaPage, listMetaPages, MetaPage } from '../meta-pages';
+import { instagramGraphBase, instagramPermalink } from '../../lib/publishing/instagram-receipt';
 import { MissingMetaPermissionsError, readMetaPermissions } from '../meta-permissions';
 import { PlatformAdapter, OAuthAccountOption, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
 
@@ -26,14 +27,6 @@ type InstagramPage = MetaPage & {
 
 export class InstagramAdapter implements PlatformAdapter {
   platform = 'instagram' as const;
-
-  private graphBase(metadata?: Record<string, any>): string {
-    const version = process.env.META_GRAPH_VERSION || 'v23.0';
-    if (metadata?.apiHost === 'graph.instagram.com') {
-      return `https://graph.instagram.com/${version}`;
-    }
-    return `https://graph.facebook.com/${version}`;
-  }
 
   getAuthorizationUrl({ redirectUri, state }: OAuthUrlParams): string {
     const config = getInstagramOAuthConfig();
@@ -160,7 +153,7 @@ export class InstagramAdapter implements PlatformAdapter {
 
   async validateToken(accessToken: string, accountId: string, metadata?: Record<string, any>): Promise<boolean> {
     try {
-      const base = this.graphBase(metadata);
+      const base = instagramGraphBase(metadata);
       const target = metadata?.apiHost === 'graph.instagram.com' ? `${base}/me?fields=id,user_id` : `${base}/${encodeURIComponent(accountId)}?fields=id`;
       const res = await fetch(target, {
         headers: { Authorization: 'Bearer ' + accessToken },
@@ -246,7 +239,7 @@ export class InstagramAdapter implements PlatformAdapter {
 
   async publish(request: PublishRequest): Promise<PublishResult> {
     const { text, mediaUrl, mediaType, mediaItems, accessToken, accountId, metadata } = request;
-    const baseUrl = this.graphBase(metadata);
+    const baseUrl = instagramGraphBase(metadata);
     const items =
       mediaItems && mediaItems.length > 0
         ? mediaItems
@@ -371,6 +364,11 @@ export class InstagramAdapter implements PlatformAdapter {
         access_token: accessToken,
       });
 
+      try {
+        await request.onInstagramSubmit?.(creationId);
+      } catch {
+        return { success: false, errorCode: 'IG_CONTAINER_FAILED_503', errorMessage: 'Could not save the Instagram submission.' };
+      }
       const publishRes = await fetch(`${baseUrl}/${accountId}/media_publish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -399,11 +397,12 @@ export class InstagramAdapter implements PlatformAdapter {
           `${baseUrl}/${mediaId}?fields=permalink`,
           { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(8000) }
         ).catch(() => null);
-        if (response?.ok) permalink = (await response.json().catch(() => ({}))).permalink;
+        if (response?.ok) permalink = instagramPermalink((await response.json().catch(() => ({}))).permalink);
       }
 
       return {
         success: true,
+        processing: Boolean(mediaId && !permalink),
         externalPostId: mediaId,
         externalPostUrl: permalink,
         rawResponse: publishData,

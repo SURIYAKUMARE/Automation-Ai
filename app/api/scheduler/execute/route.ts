@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { ClaimedJob, executePostPublishing } from '@/lib/publishing/engine';
 import { reconcileYouTubeProcessing } from '@/lib/publishing/youtube-processing';
+import { reconcileInstagramProcessing } from '@/lib/publishing/instagram-processing';
 
 export const maxDuration = 60;
 
@@ -22,7 +23,7 @@ export async function POST(req: NextRequest) {
     if (error) throw error;
     const job = data?.[0] as ClaimedJob | undefined;
     const jobs = job ? [await executePostPublishing(db, job)] : [];
-    const reviewed = await reconcileYouTubeProcessing(db);
+    const reviewed = (await Promise.all([reconcileYouTubeProcessing(db), reconcileInstagramProcessing(db)])).flat();
     return NextResponse.json({ success: true, executedCount: jobs.length, jobs, reviewed: reviewed.filter(Boolean).length });
   } catch {
     return NextResponse.json({ error: 'Worker could not finish. In-flight outcomes are retained for reconciliation.' }, { status: 503 });
