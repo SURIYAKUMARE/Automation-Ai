@@ -1,0 +1,40 @@
+x-socialsync: &socialsync
+  build: .
+  image: socialsync:local
+  env_file: ${SOCIALSYNC_ENV_FILE:-.env}
+  restart: unless-stopped
+
+services:
+  website:
+    <<: *socialsync
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      OPENWA_API_URL: http://openwa:2785
+      OPENWA_API_KEY: ${OPENWA_API_KEY:?Set OPENWA_API_KEY in .env}
+    depends_on:
+      - openwa
+
+  publishing-worker:
+    <<: *socialsync
+    command: ["node", "scripts/publishing-worker.cjs"]
+    environment:
+      WORKER_APP_URL: http://website:3000
+      OPENWA_API_KEY: ""
+    depends_on:
+      - website
+
+  openwa:
+    image: ${OPENWA_IMAGE:-rmyndharis/openwa:latest}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 90s
+    environment:
+      ENGINE_TYPE: baileys
+      API_MASTER_KEY: ${OPENWA_API_KEY:?Set OPENWA_API_KEY in .env}
+      ENABLE_SWAGGER: "false"
+    volumes:
+      - openwa-data:/app/data
+
+volumes:
+  openwa-data:

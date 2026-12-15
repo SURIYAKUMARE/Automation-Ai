@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { decryptToken } from '@/lib/security/encryption';
+import { getAccountAccessToken } from '@/lib/publishing/engine';
+import { instagramGraphBase } from '@/lib/publishing/instagram-receipt';
 import { getSessionUser } from '@/lib/auth/session';
 
 export async function GET(req: NextRequest) {
@@ -9,7 +10,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const mediaId = searchParams.get('mediaId');
 
-    if (!mediaId) {
+    if (!mediaId || !/^\d+$/.test(mediaId)) {
       return NextResponse.json({ error: 'Missing required mediaId parameter' }, { status: 400 });
     }
 
@@ -24,16 +25,17 @@ export async function GET(req: NextRequest) {
       .eq('user_id', userId)
       .eq('platform', 'instagram')
       .eq('status', 'active')
-      .maybeSingle();
+      .order('created_at', { ascending: false }).order('id').limit(1).maybeSingle();
 
     if (!account) {
       return NextResponse.json({ comments: [] });
     }
 
     try {
-      const accessToken = decryptToken(account.encrypted_access_token);
+      const accessToken = await getAccountAccessToken(supabase, account);
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${mediaId}/comments?fields=id,text,timestamp,username,like_count&access_token=${accessToken}`
+        `${instagramGraphBase(account.metadata)}/${mediaId}/comments?fields=id,text,timestamp,username,like_count`,
+        { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(10_000) }
       );
       if (res.ok) {
         const data = await res.json();
@@ -52,7 +54,7 @@ export async function GET(req: NextRequest) {
 }
 
 const PostReplySchema = z.object({
-  commentId: z.string(),
+  commentId: z.string().regex(/^\d+$/),
   message: z.string().min(1),
 });
 
@@ -76,25 +78,22 @@ export async function POST(req: NextRequest) {
       .eq('user_id', userId)
       .eq('platform', 'instagram')
       .eq('status', 'active')
-      .maybeSingle();
+      .order('created_at', { ascending: false }).order('id').limit(1).maybeSingle();
 
     if (!account) {
       return NextResponse.json({ error: 'Instagram account not connected' }, { status: 400 });
     }
 
-    const accessToken = decryptToken(account.encrypted_access_token);
-    const res = await fetch(`https://graph.facebook.com/v21.0/${commentId}/replies`, {
+    const accessToken = await getAccountAccessToken(supabase, account);
+    const res = await fetch(`${instagramGraphBase(account.metadata)}/${commentId}/replies`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        message,
-        access_token: accessToken,
-      }),
+      headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ message }),
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!res.ok) {
-      const err = await res.text();
-      return NextResponse.json({ error: `Failed to post reply: ${err}` }, { status: 502 });
+      return NextResponse.json({ error: 'Instagram could not post this reply. Check account permissions and try again.' }, { status: 502 });
     }
 
     const data = await res.json();

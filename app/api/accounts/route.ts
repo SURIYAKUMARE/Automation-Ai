@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { platformSchema, postIdSchema } from '@/lib/publishing/campaign';
 import { getPlatformAdapter } from '@/integrations';
 import { getAccountAccessToken } from '@/lib/publishing/engine';
+import { encryptToken } from '@/lib/security/encryption';
 
 export async function GET(req: NextRequest) {
   const user = await getSessionUser(req);
@@ -331,13 +332,12 @@ export async function POST(req: NextRequest) {
           metadata: {
             ...channel,
             ...(customClientId ? { clientId: customClientId } : {}),
-            ...(customClientSecret ? { clientSecret: customClientSecret } : {}),
+            ...(customClientSecret ? { encryptedClientSecret: encryptToken(customClientSecret) } : {}),
           },
         });
       }
     }
 
-    const { encryptToken } = await import('@/lib/security/encryption');
     const db = createAdminClient();
     const nowIso = new Date().toISOString();
 
@@ -372,8 +372,7 @@ export async function POST(req: NextRequest) {
     ).select();
 
     if (saveError || !savedAccounts?.length) {
-      console.error('Error saving account via token:', saveError);
-      return NextResponse.json({ error: 'Failed to save connected account: ' + (saveError?.message || 'Unknown error') }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to save connected account.' }, { status: 500 });
     }
 
     const primarySaved = savedAccounts[0];
@@ -389,9 +388,8 @@ export async function POST(req: NextRequest) {
         status: primarySaved.status,
       },
     });
-  } catch (err: any) {
-    console.error('Failed to connect token:', err);
-    return NextResponse.json({ error: err.message || 'Token connection failed' }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: 'Token connection failed. Check the provider credentials and try again.' }, { status: 502 });
   }
 }
 
@@ -405,7 +403,7 @@ export async function DELETE(req: NextRequest) {
   if (!input.success) return NextResponse.json({ error: 'Choose an account to disconnect' }, { status: 400 });
   try {
     let query = createAdminClient().from('social_accounts').update({
-      status: 'revoked', encrypted_access_token: '', encrypted_refresh_token: null, updated_at: new Date().toISOString(),
+      status: 'revoked', encrypted_access_token: '', encrypted_refresh_token: null, metadata: {}, updated_at: new Date().toISOString(),
     }).eq('user_id', user.id).neq('status', 'revoked');
     if (input.data.accountId) query = query.eq('id', input.data.accountId);
     if (input.data.platform) query = query.eq('platform', input.data.platform);

@@ -15,6 +15,15 @@ export function getInstagramOAuthConfig() {
   if (legacyId && legacySecret) return { appId: legacyId, appSecret: legacySecret, businessConfigId: undefined };
 }
 
+const instagramLoginScopes = ['instagram_business_basic', 'instagram_business_content_publish'];
+const instagramLoginMetadata = { apiHost: 'graph.instagram.com' };
+
+export function getDirectInstagramOAuthConfig() {
+  const appId = process.env.INSTAGRAM_APP_ID?.trim();
+  const appSecret = process.env.INSTAGRAM_APP_SECRET?.trim();
+  if (appId && appSecret) return { appId, appSecret };
+}
+
 export class InstagramOAuthError extends Error {
   constructor(readonly stage: string, message: string, readonly providerCode?: number) {
     super(message);
@@ -25,10 +34,24 @@ type InstagramPage = MetaPage & {
   instagram_business_account?: { id: string; username?: string; profile_picture_url?: string };
 };
 
+function igProfileUrl() {
+  return instagramGraphBase(instagramLoginMetadata) + '/me?fields=user_id,username';
+}
+
 export class InstagramAdapter implements PlatformAdapter {
   platform = 'instagram' as const;
 
-  getAuthorizationUrl({ redirectUri, state }: OAuthUrlParams): string {
+  getAuthorizationUrl({ redirectUri, state, instagramLogin }: OAuthUrlParams): string {
+    if (instagramLogin) {
+      const config = getDirectInstagramOAuthConfig();
+      if (!config) throw new Error('Instagram Login is not configured');
+      const url = new URL('https://www.instagram.com/oauth/authorize');
+      url.search = new URLSearchParams({
+        client_id: config.appId, redirect_uri: redirectUri, state, response_type: 'code',
+        scope: instagramLoginScopes.join(','), enable_fb_login: 'false', force_reauth: 'true',
+      }).toString();
+      return url.toString();
+    }
     const config = getInstagramOAuthConfig();
     if (!config) throw new Error('Instagram OAuth is not configured');
 
@@ -56,7 +79,8 @@ export class InstagramAdapter implements PlatformAdapter {
     return `https://www.facebook.com/${process.env.META_GRAPH_VERSION || 'v23.0'}/dialog/oauth?${params.toString()}`;
   }
 
-  async exchangeCodeForToken(code: string, redirectUri: string, { facebookPageId }: { facebookPageId?: string } = {}): Promise<OAuthTokenResult> {
+  async exchangeCodeForToken(code: string, redirectUri: string, { facebookPageId, instagramLogin }: { facebookPageId?: string; instagramLogin?: boolean } = {}): Promise<OAuthTokenResult> {
+    if (instagramLogin) return this.exchangeInstagramLogin(code, redirectUri);
     const config = getInstagramOAuthConfig();
     if (!config) throw new Error('Instagram OAuth is not configured');
     const version = process.env.META_GRAPH_VERSION || 'v23.0';
@@ -151,17 +175,78 @@ export class InstagramAdapter implements PlatformAdapter {
     };
   }
 
+  private async exchangeInstagramLogin(code: string, redirectUri: string): Promise<OAuthTokenResult> {
+    const config = getDirectInstagramOAuthConfig();
+    if (!config) throw new Error('Instagram Login is not configured');
+    const form = new FormData();
+    for (const [name, value] of Object.entries({
+      client_id: config.appId, client_secret: config.appSecret, redirect_uri: redirectUri,
+      grant_type: 'authorization_code', code,
+    })) form.set(name, value);
+    const options = { signal: AbortSignal.timeout(10_000), redirect: 'error' as const };
+    const shortResponse = await fetch('https://api.instagram.com/oauth/access_token', { ...options, method: 'POST', body: form });
+    if (!shortResponse.ok) throw new InstagramOAuthError('token_exchange', 'Instagram could not verify the sign-in. Start the connection again.');
+    const payload = await shortResponse.json();
+    const shortToken = payload.data?.[0] ?? payload;
+    const scopes: string[] = typeof shortToken.permissions === 'string'
+      ? shortToken.permissions.split(/[,\s]+/) : Array.isArray(shortToken.permissions) ? shortToken.permissions : [];
+    if (!instagramLoginScopes.every((scope) => scopes.includes(scope))) {
+      throw new InstagramOAuthError('permissions', 'Approve Instagram account access and content publishing, then reconnect.');
+    }
+    if (typeof shortToken.access_token !== 'string' || !shortToken.access_token) throw new Error('Instagram returned no access token');
+
+    const exchange = new URL('https://graph.instagram.com/access_token');
+    exchange.search = new URLSearchParams({
+      grant_type: 'ig_exchange_token', client_secret: config.appSecret, access_token: shortToken.access_token,
+    }).toString();
+    const longResponse = await fetch(exchange, options);
+    if (!longResponse.ok) throw new InstagramOAuthError('token_exchange', 'Instagram could not create a long-lived connection. Try again.');
+    const token = await longResponse.json();
+    if (typeof token.access_token !== 'string' || !token.access_token || !Number.isFinite(token.expires_in) || token.expires_in <= 0) {
+      throw new Error('Instagram returned an invalid long-lived token');
+    }
+    const profileResponse = await fetch(igProfileUrl(), {
+      ...options, headers: { Authorization: 'Bearer ' + token.access_token },
+    });
+    const profilePayload = profileResponse.ok ? await profileResponse.json() : null;
+    const profile = profilePayload?.data?.[0] ?? profilePayload;
+    if (!profile || typeof profile.username !== 'string' || !profile.username ||
+        typeof profile.user_id !== 'string' || !/^\d+$/.test(profile.user_id)) {
+      throw new InstagramOAuthError('instagram_account', 'Instagram could not verify a Business or Creator account.');
+    }
+    return {
+      accessToken: token.access_token, refreshToken: token.access_token, expiresInSeconds: token.expires_in,
+      externalAccountId: profile.user_id, accountName: profile.username, accountHandle: '@' + profile.username,
+      grantedScopes: scopes, rawMetadata: instagramLoginMetadata,
+    };
+  }
+
+  async refreshAccessToken(token: string, metadata?: Record<string, unknown>) {
+    if (metadata?.apiHost !== 'graph.instagram.com') throw new Error('Reconnect the linked Instagram account');
+    const url = new URL('https://graph.instagram.com/refresh_access_token');
+    url.search = new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: token }).toString();
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' });
+    if (!response.ok) throw new Error('Instagram token refresh failed');
+    const refreshed = await response.json();
+    if (typeof refreshed.access_token !== 'string' || !refreshed.access_token ||
+        !Number.isFinite(refreshed.expires_in) || refreshed.expires_in <= 0) {
+      throw new Error('Instagram returned an invalid refreshed token');
+    }
+    return { accessToken: refreshed.access_token, refreshToken: refreshed.access_token, expiresInSeconds: refreshed.expires_in };
+  }
+
   async validateToken(accessToken: string, accountId: string, metadata?: Record<string, any>): Promise<boolean> {
     try {
       const base = instagramGraphBase(metadata);
-      const target = metadata?.apiHost === 'graph.instagram.com' ? `${base}/me?fields=id,user_id` : `${base}/${encodeURIComponent(accountId)}?fields=id`;
+      const target = metadata?.apiHost === 'graph.instagram.com' ? `${base}/me?fields=user_id` : `${base}/${encodeURIComponent(accountId)}?fields=id`;
       const res = await fetch(target, {
         headers: { Authorization: 'Bearer ' + accessToken },
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) return false;
-      const body = await res.json();
-      return body.id === accountId || body.user_id === accountId;
+      const payload = await res.json();
+      const body = payload.data?.[0] ?? payload;
+      return body.id === accountId || String(body.user_id ?? '') === accountId;
     } catch {
       return false;
     }
@@ -197,7 +282,7 @@ export class InstagramAdapter implements PlatformAdapter {
             result: {
               success: false,
               errorCode: 'IG_CONTAINER_PROCESSING_ERROR',
-              errorMessage: statusData.status || 'Instagram could not prepare this media container.',
+              errorMessage: 'Instagram could not prepare this media container.',
             },
           };
         }
@@ -227,7 +312,7 @@ export class InstagramAdapter implements PlatformAdapter {
     return {
       success: false,
       errorCode: isAuth ? 'IG_CONTAINER_FAILED_401' : `IG_CONTAINER_FAILED_${status}`,
-      errorMessage: errJson?.error?.message || fallbackMessage,
+      errorMessage: fallbackMessage,
       actionRequired: isAuth
         ? 'Your Instagram token expired or lacks publishing permission. Reconnect Instagram in Social Accounts.'
         : status === 400
@@ -256,6 +341,7 @@ export class InstagramAdapter implements PlatformAdapter {
       };
     }
 
+    let finalSubmissionStarted = false;
     try {
       let creationId: string;
 
@@ -279,6 +365,7 @@ export class InstagramAdapter implements PlatformAdapter {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: childParams.toString(),
+            signal: AbortSignal.timeout(8000),
           });
           if (!childRes.ok) {
             const errJson = await childRes.json().catch(() => ({}));
@@ -303,6 +390,7 @@ export class InstagramAdapter implements PlatformAdapter {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: carouselParams.toString(),
+          signal: AbortSignal.timeout(8000),
         });
         if (!carouselRes.ok) {
           const errJson = await carouselRes.json().catch(() => ({}));
@@ -369,6 +457,7 @@ export class InstagramAdapter implements PlatformAdapter {
       } catch {
         return { success: false, errorCode: 'IG_CONTAINER_FAILED_503', errorMessage: 'Could not save the Instagram submission.' };
       }
+      finalSubmissionStarted = true;
       const publishRes = await fetch(`${baseUrl}/${accountId}/media_publish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -383,35 +472,34 @@ export class InstagramAdapter implements PlatformAdapter {
           success: false,
           errorCode: isAuth ? 'IG_PUBLISH_FAILED_401' : publishData.error?.code === 9007
             ? 'IG_PUBLISH_EXCEPTION' : `IG_PUBLISH_FAILED_${publishRes.status}`,
-          errorMessage: publishData.error?.message || 'Instagram final publish execution failed.',
+          errorMessage: 'Instagram rejected the final publish request. Check the account permissions and media requirements.',
           rawResponse: publishData,
         };
       }
 
       const mediaId = publishData.id;
-
-      // Retrieve post permalink
-      let permalink: string | undefined;
-      if (mediaId) {
-        const response = await fetch(
-          `${baseUrl}/${mediaId}?fields=permalink`,
-          { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(8000) }
-        ).catch(() => null);
-        if (response?.ok) permalink = instagramPermalink((await response.json().catch(() => ({}))).permalink);
+      if (typeof mediaId !== 'string' || !/^\d+$/.test(mediaId)) {
+        return { success: false, errorCode: 'IG_PUBLISH_EXCEPTION', errorMessage: 'Instagram returned no valid publication receipt.' };
       }
+
+      const response = await fetch(
+        `${baseUrl}/${mediaId}?fields=permalink`,
+        { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(8000) }
+      ).catch(() => null);
+      const permalink = response?.ok ? instagramPermalink((await response.json().catch(() => ({}))).permalink) : undefined;
 
       return {
         success: true,
-        processing: Boolean(mediaId && !permalink),
+        processing: !permalink,
         externalPostId: mediaId,
         externalPostUrl: permalink,
         rawResponse: publishData,
       };
-    } catch (err: any) {
+    } catch {
       return {
         success: false,
-        errorCode: 'IG_PUBLISH_EXCEPTION',
-        errorMessage: err.message || 'Unexpected exception during Instagram publishing.',
+        errorCode: finalSubmissionStarted ? 'IG_PUBLISH_EXCEPTION' : 'IG_CONTAINER_FAILED_503',
+        errorMessage: finalSubmissionStarted ? 'Instagram did not confirm publication.' : 'Instagram could not prepare the media.',
       };
     }
   }

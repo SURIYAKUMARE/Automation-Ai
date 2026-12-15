@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getPlatformAdapter } from '@/integrations';
+import { LinkedInOAuthError } from '@/integrations/linkedin/linkedin.adapter';
 import { FacebookOAuthError } from '@/integrations/facebook/facebook.adapter';
-import { getInstagramOAuthConfig, InstagramOAuthError } from '@/integrations/instagram/instagram.adapter';
+import { getDirectInstagramOAuthConfig, getInstagramOAuthConfig, InstagramOAuthError } from '@/integrations/instagram/instagram.adapter';
 import { getSessionUser } from '@/lib/auth/session';
 import { matchesOAuthState, newOAuthState, oauthCookieOptions } from '@/lib/auth/oauth-state';
 import { encryptToken } from '@/lib/security/encryption';
@@ -23,7 +24,16 @@ const credentials: Record<SocialPlatform, readonly (string | undefined)[]> = {
 };
 
 export function providerConfigured(platform: SocialPlatform) {
-  return credentials[platform].every((value) => value?.trim() && !/(?:placeholder|your[-_]|mock[-_]|example)/i.test(value));
+  return (platform === 'instagram' && directInstagramConfigured()) || usableCredentials(credentials[platform]);
+}
+
+function usableCredentials(values: readonly (string | undefined)[]) {
+  return values.every((value) => value?.trim() && !/(?:placeholder|your[-_]|mock[-_]|example)/i.test(value));
+}
+
+function directInstagramConfigured() {
+  const config = getDirectInstagramOAuthConfig();
+  return Boolean(config && usableCredentials([config.appId, config.appSecret]));
 }
 
 function appOrigin(req: NextRequest) {
@@ -43,10 +53,11 @@ export async function authorizeSocial(req: NextRequest, platform: SocialPlatform
     const requestedPage = platform === 'instagram' ? req.nextUrl.searchParams.get('pageId') : null;
     let accountId: string | undefined;
     let pageId: string | undefined;
+    let instagramLogin = platform === 'instagram' && directInstagramConfigured();
     if (requested !== null) {
       const parsed = accountIdSchema.safeParse(requested);
       const { data: account, error } = parsed.success
-        ? await createAdminClient().from('social_accounts').select('id')
+        ? await createAdminClient().from('social_accounts').select('id, metadata')
           .eq('id', parsed.data).eq('user_id', user.id).eq('platform', platform).maybeSingle()
         : { data: null, error: null };
       if (error || !account) {
@@ -54,10 +65,11 @@ export async function authorizeSocial(req: NextRequest, platform: SocialPlatform
         return NextResponse.redirect(returnUrl);
       }
       accountId = account.id;
+      instagramLogin = account.metadata?.apiHost === 'graph.instagram.com';
     }
     if (requestedPage !== null) {
       const parsed = facebookPageIdSchema.safeParse(requestedPage);
-      const { data: page, error } = parsed.success && accountId
+      const { data: page, error } = parsed.success && accountId && !instagramLogin
         ? await createAdminClient().from('social_accounts').select('id')
           .eq('external_account_id', parsed.data).eq('user_id', user.id).eq('platform', 'facebook')
           .eq('status', 'active').maybeSingle()
@@ -71,9 +83,9 @@ export async function authorizeSocial(req: NextRequest, platform: SocialPlatform
     const state = newOAuthState();
     const redirectUri = appOrigin(req) + '/api/oauth/' + platform + '/callback';
     const response = NextResponse.redirect(getPlatformAdapter(platform).getAuthorizationUrl({
-      state, redirectUri, userId: user.id,
+      state, redirectUri, userId: user.id, instagramLogin,
     }));
-    response.cookies.set('socialflow_oauth_' + platform, [user.id, state, accountId, pageId].filter(Boolean).join(':'), oauthCookieOptions);
+    response.cookies.set('socialflow_oauth_' + platform, [user.id, state, accountId ?? '', pageId ?? '', instagramLogin ? 'direct' : ''].join(':'), oauthCookieOptions);
     return response;
   } catch {
     returnUrl.searchParams.set('error', 'Could not start the connection. Ask the workspace administrator to check the provider settings.');
@@ -85,7 +97,7 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
   const url = new URL('/dashboard/accounts', appOrigin(req));
   const cookie = 'socialflow_oauth_' + platform;
   const user = await getSessionUser(req);
-  const [owner, expected, accountId, pageId] = (req.cookies.get(cookie)?.value || '').split(':');
+  const [owner, expected, accountId, pageId, loginMode] = (req.cookies.get(cookie)?.value || '').split(':');
   let message = 'Could not connect ' + platform + '. Check the account eligibility and permissions, then try again.';
   try {
     const code = req.nextUrl.searchParams.get('code');
@@ -102,6 +114,7 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
     const redirectUri = appOrigin(req) + '/api/oauth/' + platform + '/callback';
     const adapter = getPlatformAdapter(platform);
     const token = await adapter.exchangeCodeForToken(code, redirectUri, {
+      instagramLogin: platform === 'instagram' && loginMode === 'direct',
       facebookPageId: platform === 'instagram' && facebookPageIdSchema.safeParse(pageId).success ? pageId : undefined,
     });
 
@@ -138,7 +151,7 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
       if (error) throw error;
       const selected = destination && accountsToSave.find((item) => item.externalAccountId === destination.external_account_id);
       if (!selected) {
-        message = 'Meta did not return the Instagram account you selected. Choose the Facebook Page linked to that exact account.';
+        message = 'Instagram returned a different account. Sign in to the exact account you selected for reconnection.';
         throw new Error('Instagram destination mismatch');
       }
       if (!await adapter.validateToken(selected.accessToken, selected.externalAccountId, selected.rawMetadata)) {
@@ -159,7 +172,8 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
         avatar_url: item.avatarUrl ?? null,
         granted_scopes: item.grantedScopes,
         encrypted_access_token: encryptToken(item.accessToken),
-        ...(item.refreshToken ? { encrypted_refresh_token: encryptToken(item.refreshToken) } : {}),
+        ...(item.refreshToken ? { encrypted_refresh_token: encryptToken(item.refreshToken) }
+          : platform === 'youtube' ? {} : { encrypted_refresh_token: null }),
         token_expires_at: item.expiresInSeconds ? new Date(Date.now() + item.expiresInSeconds * 1000).toISOString() : null,
         status: 'active',
         metadata: item.rawMetadata ?? {},
@@ -172,6 +186,7 @@ export async function completeSocial(req: NextRequest, platform: SocialPlatform)
     url.searchParams.set('connected', platform);
   } catch (error) {
     if (platform === 'facebook' && error instanceof FacebookOAuthError) message = error.message;
+    if (platform === 'linkedin' && error instanceof LinkedInOAuthError) message = error.message;
     if (platform === 'instagram' && error instanceof InstagramOAuthError) {
       message = error.message;
       console.warn('Instagram OAuth failed', { stage: error.stage, providerCode: error.providerCode });

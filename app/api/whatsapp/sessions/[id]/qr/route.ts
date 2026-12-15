@@ -1,24 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
-import { getOpenWaSessionQR } from "@/lib/whatsapp/openwa";
+import { getOpenWaSessionQR, OpenWaError } from "@/lib/whatsapp/openwa";
 
-export const dynamic = "force-dynamic";
-
-export async function GET(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser(req);
   if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
-
-  const { id } = await context.params;
+  const { id } = await params;
   try {
-    const data = await getOpenWaSessionQR(id);
-    return NextResponse.json({ success: true, ...data });
+    const result = await getOpenWaSessionQR(user.id, id);
+    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "QR code not ready yet" },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: error instanceof OpenWaError ? error.message : "Hosted WhatsApp could not complete the request." },
+      { status: error instanceof OpenWaError ? error.status : 502 });
   }
 }

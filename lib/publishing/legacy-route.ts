@@ -11,6 +11,7 @@ export async function publishPlatform(req: NextRequest, platform: SocialPlatform
     method: 'POST', headers: req.headers,
     body: JSON.stringify({
       mediaAssetId: input.mediaAssetId, requestId: input.requestId, title: input.title,
+      accountIds: input.accountIds ?? (input.accountId ? [input.accountId] : undefined),
       publishingMode: 'automatic', targetPlatforms: [platform],
       variants: [{
         platform, title: input.title, caption: input.caption || input.text || input.message || input.description || input.title,

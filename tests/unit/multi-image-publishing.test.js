@@ -93,7 +93,7 @@ test('InstagramAdapter publishes 2-photo carousel containers and returns permali
       return Response.json({ id: 'parent_carousel_1' });
     }
     if (u.pathname.endsWith('/media_publish')) {
-      return Response.json({ id: 'ig_media_999' });
+      return Response.json({ id: '1790000000999' });
     }
     if (u.searchParams.get('fields') === 'status_code,status' || u.searchParams.get('fields') === 'status_code') {
       return Response.json({ status_code: 'FINISHED' });
@@ -118,7 +118,7 @@ test('InstagramAdapter publishes 2-photo carousel containers and returns permali
   });
 
   assert.equal(result.success, true);
-  assert.equal(result.externalPostId, 'ig_media_999');
+  assert.equal(result.externalPostId, '1790000000999');
   assert.equal(result.externalPostUrl, 'https://www.instagram.com/p/CAROUSEL123/');
   assert.equal(itemCount, 2);
   assert.equal(carouselType, 'CAROUSEL');
@@ -294,42 +294,106 @@ test('LinkedInAdapter publishes multiImage payload via /rest/images + /rest/post
   );
 });
 
-test('YouTubeAdapter falls back from public/unlisted to private when unverified API project rejects', async (t) => {
+const youtubeVideo = {
+  accessToken: 'yt-token',
+  accountId: 'ch_1',
+  title: 'My Video',
+  text: 'Description',
+  youtubePrivacy: 'public',
+  mediaUrl: 'https://cdn.example/video.mp4',
+  mediaType: 'video',
+};
+
+test('YouTube keeps the requested visibility when upload authorization is denied', async (t) => {
   const privacies = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    const u = new URL(url);
-    if (u.hostname === 'cdn.example') {
-      return new Response(Buffer.from('MP4VIDEO'), { status: 200, headers: { 'content-type': 'video/mp4' } });
-    }
-    if (u.pathname === '/upload/youtube/v3/videos') {
-      const meta = JSON.parse(options.body);
-      privacies.push(meta.status.privacyStatus);
-      if (meta.status.privacyStatus !== 'private') {
-        return Response.json({ error: { message: 'The request metadata specifies an invalid or restricted setting' } }, { status: 403 });
-      }
-      return new Response(null, { status: 200, headers: { location: 'https://upload.youtube.test/session1' } });
-    }
-    if (u.hostname === 'upload.youtube.test') {
-      return Response.json({ id: 'yt_vid_123' });
-    }
-    return Response.json({});
+    const { pathname } = new URL(url);
+    if (pathname === '/youtube/v3/channels') return Response.json({ items: [{ id: 'ch_1' }] });
+    assert.equal(pathname, '/upload/youtube/v3/videos');
+    privacies.push(JSON.parse(options.body).status.privacyStatus);
+    return Response.json({ error: { message: 'Upload forbidden' } }, { status: 403 });
   });
+  const result = await new YouTubeAdapter().publish(youtubeVideo);
+  assert.equal(result.errorCode, 'YOUTUBE_INIT_FAILED_403');
+  assert.deepEqual(privacies, ['public']);
+});
 
-  const result = await new YouTubeAdapter().publish({
-    accessToken: 'yt-token',
-    accountId: 'ch_1',
-    title: 'My Video',
-    text: 'Description',
-    youtubePrivacy: 'public',
-    mediaUrl: 'https://cdn.example/video.mp4',
-    mediaType: 'video',
-    mediaMimeType: 'video/mp4',
+test('YouTube refuses to upload when the token is for a different channel', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [{ id: 'ch_2' }] }));
+  const result = await new YouTubeAdapter().publish(youtubeVideo);
+  assert.equal(result.errorCode, 'RECONNECT');
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test('YouTube uploads only to a YouTube resumable session URL', async (t) => {
+  let session = 'https://example.com/upload/youtube/v3/videos?upload_id=fixture';
+  let uploads = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const { pathname, hostname } = new URL(url);
+    if (pathname === '/youtube/v3/channels') return Response.json({ items: [{ id: 'ch_1' }] });
+    if (options?.method === 'POST') return new Response(null, { headers: { Location: session } });
+    if (hostname === 'cdn.example') return new Response('video');
+    assert.equal(options.method, 'PUT');
+    assert.equal(options.redirect, 'error');
+    uploads++;
+    return Response.json({ id: 'yt_vid_123', status: { uploadStatus: 'uploaded' } });
   });
-
-  assert.equal(result.success, true);
-  assert.equal(result.processing, true);
+  assert.equal((await new YouTubeAdapter().publish(youtubeVideo)).errorCode, 'NO_UPLOAD_URL');
+  assert.equal(uploads, 0);
+  session = 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=fixture';
+  const result = await new YouTubeAdapter().publish(youtubeVideo);
   assert.equal(result.externalPostId, 'yt_vid_123');
-  assert.deepEqual(privacies, ['public', 'unlisted', 'private']);
+  assert.equal(result.processing, true);
+  assert.equal(uploads, 1);
+});
+
+test('Instagram Login verifies publishing consent and exchanges and refreshes the professional account token', async (t) => {
+  const originalId = process.env.INSTAGRAM_APP_ID;
+  const originalSecret = process.env.INSTAGRAM_APP_SECRET;
+  process.env.INSTAGRAM_APP_ID = '1234567';
+  process.env.INSTAGRAM_APP_SECRET = 'test-instagram-secret';
+  t.after(() => {
+    if (originalId === undefined) delete process.env.INSTAGRAM_APP_ID;
+    else process.env.INSTAGRAM_APP_ID = originalId;
+    if (originalSecret === undefined) delete process.env.INSTAGRAM_APP_SECRET;
+    else process.env.INSTAGRAM_APP_SECRET = originalSecret;
+  });
+  const adapter = new InstagramAdapter();
+  const redirectUri = 'https://socialflow.example/api/oauth/instagram/callback';
+  const authUrl = new URL(adapter.getAuthorizationUrl({ redirectUri, state: 'state', instagramLogin: true }));
+  assert.equal(authUrl.origin, 'https://www.instagram.com');
+  assert.equal(authUrl.searchParams.get('redirect_uri'), redirectUri);
+  const scopes = 'instagram_business_basic,instagram_business_content_publish';
+  assert.equal(authUrl.searchParams.get('scope'), scopes);
+  let permissions = 'instagram_business_basic';
+  const request = t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = new URL(input);
+    if (url.origin === 'https://api.instagram.com') {
+      assert.equal(options.method, 'POST');
+      assert.equal(options.body.get('redirect_uri'), redirectUri);
+      return Response.json({ data: [{ access_token: 'short-token', permissions }] });
+    }
+    assert.equal(url.origin, 'https://graph.instagram.com');
+    if (url.pathname === '/access_token') {
+      assert.equal(url.searchParams.get('access_token'), 'short-token');
+      return Response.json({ access_token: 'long-token', expires_in: 5184000 });
+    }
+    if (url.pathname === '/refresh_access_token') {
+      assert.equal(url.searchParams.get('access_token'), 'long-token');
+      return Response.json({ access_token: 'renewed-token', expires_in: 5184000 });
+    }
+    assert.equal(options.headers.Authorization, 'Bearer long-token');
+    return Response.json({ data: [{ user_id: '178900000', username: 'example_creator' }] });
+  });
+  await assert.rejects(adapter.exchangeCodeForToken('code', redirectUri, { instagramLogin: true }), /Approve Instagram/);
+  assert.equal(request.mock.callCount(), 1);
+  permissions = scopes;
+  const token = await adapter.exchangeCodeForToken('code', redirectUri, { instagramLogin: true });
+  assert.equal(token.externalAccountId, '178900000');
+  assert.equal(token.rawMetadata.apiHost, 'graph.instagram.com');
+  assert.equal(token.refreshToken, 'long-token');
+  assert.equal(await adapter.validateToken(token.accessToken, token.externalAccountId, token.rawMetadata), true);
+  assert.equal((await adapter.refreshAccessToken(token.refreshToken, token.rawMetadata)).refreshToken, 'renewed-token');
 });
 
 test('mediaCompatibilityError enforces multi-image limits cleanly across platforms', () => {

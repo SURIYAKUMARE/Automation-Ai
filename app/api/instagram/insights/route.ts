@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { decryptToken } from '@/lib/security/encryption';
+import { getAccountAccessToken } from '@/lib/publishing/engine';
+import { instagramGraphBase } from '@/lib/publishing/instagram-receipt';
 import { getSessionUser } from '@/lib/auth/session';
 
 export async function GET(req: NextRequest) {
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
       .eq('user_id', userId)
       .eq('platform', 'instagram')
       .eq('status', 'active')
-      .maybeSingle();
+      .order('created_at', { ascending: false }).order('id').limit(1).maybeSingle();
 
     if (!account) {
       return NextResponse.json({
@@ -26,11 +27,12 @@ export async function GET(req: NextRequest) {
     }
 
     try {
-      const accessToken = decryptToken(account.encrypted_access_token);
+      const accessToken = await getAccountAccessToken(supabase, account);
       const igId = account.external_account_id;
 
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${igId}/insights?metric=impressions,reach,profile_views&period=day&access_token=${accessToken}`
+        `${instagramGraphBase(account.metadata)}/${igId}/insights?metric=impressions,reach,profile_views&period=day`,
+        { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(10_000) }
       );
 
       if (res.ok) {
@@ -44,16 +46,7 @@ export async function GET(req: NextRequest) {
       // Return empty if API call fails
     }
 
-    return NextResponse.json({
-      connected: true,
-      metrics: {
-        impressions: 0,
-        reach: 0,
-        profile_views: 0,
-        followers_growth: '0%',
-        synced_at: new Date().toISOString(),
-      },
-    });
+    return NextResponse.json({ connected: true, metrics: null, error: 'Instagram insights are unavailable for this connection.' }, { status: 502 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

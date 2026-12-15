@@ -1,5 +1,7 @@
 import type { PlatformAdapter, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
 
+export class LinkedInOAuthError extends Error {}
+
 export class LinkedInAdapter implements PlatformAdapter {
   platform = 'linkedin' as const;
 
@@ -55,7 +57,9 @@ export class LinkedInAdapter implements PlatformAdapter {
     const grantedScopes = typeof tokenData.scope === 'string'
       ? tokenData.scope.split(/[ ,]+/).filter(Boolean)
       : ['openid', 'profile', 'email', 'w_member_social'];
-    if (!grantedScopes.includes('w_member_social')) throw new Error('LinkedIn publishing permission was not granted');
+    if (!grantedScopes.includes('w_member_social')) {
+      throw new LinkedInOAuthError('LinkedIn did not grant publishing access. Reconnect and allow Share on LinkedIn.');
+    }
 
     // Fetch user profile info via OpenID userinfo endpoint
     const profileRes = await fetch('https://api.linkedin.com/v2/userinfo', {
@@ -69,6 +73,9 @@ export class LinkedInAdapter implements PlatformAdapter {
 
     const profileData = await profileRes.json();
     const externalAccountId = profileData.sub;
+    if (typeof externalAccountId !== 'string' || !externalAccountId) {
+      throw new LinkedInOAuthError('LinkedIn could not verify your member profile. Reconnect your LinkedIn account.');
+    }
     const accountName = profileData.name || `${profileData.given_name || ''} ${profileData.family_name || ''}`.trim() || 'LinkedIn Member';
     const avatarUrl = profileData.picture || null;
 
@@ -319,8 +326,20 @@ export class LinkedInAdapter implements PlatformAdapter {
     }
   }
 
+  private publishRejected(status: number): PublishResult {
+    return {
+      success: false,
+      errorCode: 'LINKEDIN_API_' + status,
+      errorMessage: status === 403
+        ? 'LinkedIn denied publishing access. Reconnect your profile and grant Share on LinkedIn.'
+        : 'LinkedIn rejected the post (' + status + ').',
+    };
+  }
+
   async publish(request: PublishRequest): Promise<PublishResult> {
     const { text, accessToken, accountId, mediaUrl, mediaType, mediaItems } = request;
+
+    if (!text.trim()) return { success: false, errorCode: 'LINKEDIN_CAPTION_REQUIRED', errorMessage: 'Add text for your LinkedIn post.' };
 
     if (!accessToken) {
       return {
@@ -394,8 +413,9 @@ export class LinkedInAdapter implements PlatformAdapter {
                   externalPostUrl: restUrn ? `https://www.linkedin.com/feed/update/${restUrn}/` : undefined,
                 };
               }
-            } catch (err) {
-              console.warn(`LinkedIn multiImage /rest/posts failed with version ${v}:`, err);
+              if (![404, 410, 426].includes(restPostRes.status)) return this.publishRejected(restPostRes.status);
+            } catch {
+              return { success: false, errorCode: 'LINKEDIN_NETWORK_ERROR', errorMessage: 'LinkedIn submission could not be confirmed.' };
             }
           }
         }
@@ -539,8 +559,9 @@ export class LinkedInAdapter implements PlatformAdapter {
                 externalPostUrl: restUrn ? `https://www.linkedin.com/feed/update/${restUrn}/` : undefined,
               };
             }
-          } catch (restPostErr) {
-            console.warn(`LinkedIn /rest/posts with version ${v} failed:`, restPostErr);
+            if (![404, 410, 426].includes(restPostRes.status)) return this.publishRejected(restPostRes.status);
+          } catch {
+            return { success: false, errorCode: 'LINKEDIN_NETWORK_ERROR', errorMessage: 'LinkedIn submission could not be confirmed.' };
           }
         }
         return {
@@ -620,7 +641,7 @@ export class LinkedInAdapter implements PlatformAdapter {
                 return {
                   success: false,
                   errorCode: `LINKEDIN_API_${restRes.status}`,
-                  actionRequired: 'Check that your LinkedIn app has permission to create posts.',
+                  actionRequired: 'Reconnect LinkedIn and grant permission to publish to your profile.',
                 };
               }
             }

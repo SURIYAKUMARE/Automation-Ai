@@ -31,28 +31,38 @@ type Account = {
   updated_at?: string;
 };
 
-export async function getAccountAccessToken(db: Database, account: Account) {
-  const isExpiringSoon = account.token_expires_at && Date.parse(account.token_expires_at) <= Date.now() + 60_000;
-  if (!isExpiringSoon && account.encrypted_access_token) {
-    return decryptToken(account.encrypted_access_token);
-  }
+export async function getAccountAccessToken(db: Database, account: Account, forceRefresh = false) {
+  const refreshWindow = account.platform === 'instagram' && account.metadata?.apiHost === 'graph.instagram.com'
+    ? 7 * 86_400_000 : 60_000;
+  const isExpiringSoon = account.token_expires_at && Date.parse(account.token_expires_at) <= Date.now() + refreshWindow;
   const adapter = getPlatformAdapter(account.platform);
-  if (!adapter.refreshAccessToken || !account.encrypted_refresh_token) {
-    return decryptToken(account.encrypted_access_token);
+  if ((!forceRefresh && !isExpiringSoon) || !adapter.refreshAccessToken || !account.encrypted_refresh_token) {
+    return forceRefresh ? '' : decryptToken(account.encrypted_access_token);
   }
+
   try {
     const refreshed = await adapter.refreshAccessToken(decryptToken(account.encrypted_refresh_token), account.metadata);
-    if (!refreshed.accessToken) return decryptToken(account.encrypted_access_token);
-    await db.from('social_accounts').update({
+    if (!refreshed.accessToken) return forceRefresh ? '' : decryptToken(account.encrypted_access_token);
+    const updates = {
       encrypted_access_token: encryptToken(refreshed.accessToken),
-      ...(refreshed.refreshToken ? { encrypted_refresh_token: encryptToken(refreshed.refreshToken) } : {}),
+      encrypted_refresh_token: refreshed.refreshToken ? encryptToken(refreshed.refreshToken) : account.encrypted_refresh_token,
       token_expires_at: refreshed.expiresInSeconds ? new Date(Date.now() + refreshed.expiresInSeconds * 1000).toISOString() : null,
       updated_at: new Date().toISOString(),
-    }).eq('id', account.id);
+    };
+    const saved = await db.from('social_accounts').update(updates)
+      .eq('id', account.id).eq('user_id', account.user_id).eq('status', 'active')
+      .eq('encrypted_access_token', account.encrypted_access_token)
+      .eq('encrypted_refresh_token', account.encrypted_refresh_token).select('id').maybeSingle();
+    if (saved.error || !saved.data) {
+      const current = await db.from('social_accounts').select('encrypted_access_token')
+        .eq('id', account.id).eq('user_id', account.user_id).eq('status', 'active').maybeSingle();
+      return current.data ? decryptToken(current.data.encrypted_access_token) : '';
+    }
+    Object.assign(account, updates);
     return refreshed.accessToken;
-  } catch (err) {
-    console.warn(`Proactive token refresh failed for ${account.platform}:`, err);
-    return decryptToken(account.encrypted_access_token);
+  } catch {
+    console.warn('Provider token refresh failed', { platform: account.platform });
+    return forceRefresh ? '' : decryptToken(account.encrypted_access_token);
   }
 }
 
@@ -280,29 +290,10 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
                     ...publishPayload,
                     accessToken: token,
                   });
-                  // If unauthorized (401) and account has a refresh token, refresh immediately and retry once
-                  if ((result.errorCode === 'RECONNECT' || result.errorCode?.endsWith('_401') || result.errorCode?.includes('401')) && account.encrypted_refresh_token) {
-                    const adapter = getPlatformAdapter(platform);
-                    if (adapter.refreshAccessToken) {
-                      try {
-                        const refreshed = await adapter.refreshAccessToken(decryptToken(account.encrypted_refresh_token), account.metadata);
-                        if (refreshed.accessToken) {
-                          await db.from('social_accounts').update({
-                            status: 'active',
-                            encrypted_access_token: encryptToken(refreshed.accessToken),
-                            ...(refreshed.refreshToken ? { encrypted_refresh_token: encryptToken(refreshed.refreshToken) } : {}),
-                            token_expires_at: refreshed.expiresInSeconds ? new Date(Date.now() + refreshed.expiresInSeconds * 1000).toISOString() : null,
-                            updated_at: new Date().toISOString(),
-                          }).eq('id', account.id);
-
-                          result = await adapter.publish({
-                            ...publishPayload,
-                            accessToken: refreshed.accessToken,
-                          });
-                        }
-                      } catch (refreshRetryErr) {
-                        console.warn(`Token refresh retry failed for ${platform}:`, refreshRetryErr);
-                      }
+                  if (result.errorCode === 'RECONNECT' || result.errorCode?.endsWith('_401')) {
+                    const refreshed = await getAccountAccessToken(db, account, true);
+                    if (refreshed) {
+                      result = await getPlatformAdapter(platform).publish({ ...publishPayload, accessToken: refreshed });
                     }
                   }
 
@@ -321,7 +312,7 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
         const reconnect = result.errorCode === 'RECONNECT' || result.errorCode?.endsWith('_401');
         const status = ambiguous || result.processing ? 'processing' : result.success ? 'published' : reconnect ? 'reauthorization_required' : 'failed';
         const message = platform === 'instagram' && ((pendingInstagramReceipt && ambiguous) || result.processing)
-          ? 'Checking Instagram for the live post link. The video will not be submitted again.' :
+          ? 'Checking Instagram for the live post link. The submission is pending confirmation.' :
           ambiguous ? 'Provider outcome is unknown. Check the destination before posting again.' :
           result.processing ? 'YouTube accepted the upload and is still processing it.' :
           limited ? 'Provider rate limit reached.' :

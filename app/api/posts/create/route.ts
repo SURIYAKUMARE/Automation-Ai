@@ -143,7 +143,7 @@ export async function POST(req: NextRequest) {
     if (!post.draft) {
       const compatInput = orderedMedia.length > 1 ? orderedMedia : orderedMedia[0];
       for (const variant of post.variants) {
-        if (!variant.caption) return NextResponse.json({ error: 'Add a caption for ' + variant.platform }, { status: 400 });
+        if (!variant.caption.trim()) return NextResponse.json({ error: 'Add a caption for ' + variant.platform }, { status: 400 });
         const compatibility = mediaCompatibilityError(variant.platform, compatInput);
         if (compatibility) return NextResponse.json({ error: compatibility }, { status: 400 });
         if (variant.platform === 'youtube' && (!variant.title || variant.title.length > 100)) {
@@ -167,6 +167,9 @@ export async function POST(req: NextRequest) {
     if (accountError) throw accountError;
 
     const available = allActiveAccounts || [];
+    if (!post.draft && post.accountIds?.some((id) => !available.some((account) => account.id === id))) {
+      return NextResponse.json({ error: 'A selected account is unavailable. Choose an active account in your workspace.' }, { status: 409 });
+    }
     const accounts: { id: string; platform: string }[] = [];
 
     for (const platform of post.targetPlatforms) {

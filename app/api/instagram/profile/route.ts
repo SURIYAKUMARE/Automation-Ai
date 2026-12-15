@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { decryptToken } from '@/lib/security/encryption';
+import { getAccountAccessToken } from '@/lib/publishing/engine';
+import { instagramGraphBase } from '@/lib/publishing/instagram-receipt';
 import { getSessionUser } from '@/lib/auth/session';
 
 export async function GET(req: NextRequest) {
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
       .eq('user_id', userId)
       .eq('platform', 'instagram')
       .eq('status', 'active')
-      .maybeSingle();
+      .order('created_at', { ascending: false }).order('id').limit(1).maybeSingle();
 
     if (!account) {
       return NextResponse.json({
@@ -27,18 +28,24 @@ export async function GET(req: NextRequest) {
     }
 
     try {
-      const accessToken = decryptToken(account.encrypted_access_token);
-      const igId = account.external_account_id;
+      const accessToken = await getAccountAccessToken(supabase, account);
+      const direct = account.metadata?.apiHost === 'graph.instagram.com';
+      const igId = direct ? 'me' : encodeURIComponent(account.external_account_id);
+      const fields = direct
+        ? 'user_id,username,name,followers_count,follows_count,media_count,profile_picture_url'
+        : 'id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url';
 
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${igId}?fields=id,username,name,biography,followers_count,follows_count,media_count,profile_picture_url&access_token=${accessToken}`
+        `${instagramGraphBase(account.metadata)}/${igId}?fields=${fields}`,
+        { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(10_000) }
       );
 
       if (res.ok) {
-        const profileData = await res.json();
+        const payload = await res.json();
+        const profileData = payload.data?.[0] ?? payload;
         return NextResponse.json({
           connected: true,
-          profile: profileData,
+          profile: { ...profileData, id: direct ? profileData.user_id : profileData.id },
         });
       }
     } catch {
@@ -49,11 +56,9 @@ export async function GET(req: NextRequest) {
       connected: true,
       profile: {
         id: account.external_account_id,
-        username: account.account_handle?.replace('@', '') || 'socialsync.ai',
+        username: account.account_handle?.replace(/^@/, '') ?? null,
         name: account.account_name,
         profile_picture_url: account.avatar_url,
-        followers_count: 1420,
-        media_count: 42,
       },
     });
   } catch (err: any) {

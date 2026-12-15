@@ -1,5 +1,6 @@
 import { PlatformAdapter, OAuthAccountOption, OAuthUrlParams, OAuthTokenResult, PublishRequest, PublishResult } from '../types';
 import { getYouTubeOAuthConfig } from '@/lib/auth/google-config';
+import { decryptToken } from '@/lib/security/encryption';
 
 const youtubeScopes = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly'];
 
@@ -87,18 +88,15 @@ export class YouTubeAdapter implements PlatformAdapter {
       }
     }
 
-    if (channels.length === 0) throw new Error('A YouTube channel is required to connect this account');
+    if (channels.length !== 1) throw new Error('Select a single YouTube channel when connecting this account');
 
-    const [primary, ...additionalAccounts] = channels;
-    return {
-      ...primary,
-      ...(additionalAccounts.length ? { additionalAccounts } : {}),
-    };
+    return channels[0];
   }
 
   async refreshAccessToken(refreshToken: string, metadata?: Record<string, unknown>): Promise<{ accessToken: string; expiresInSeconds?: number }> {
     const clientId = (metadata?.clientId as string) || this.clientId;
-    const clientSecret = (metadata?.clientSecret as string) || this.clientSecret;
+    const clientSecret = typeof metadata?.encryptedClientSecret === 'string'
+      ? decryptToken(metadata.encryptedClientSecret) : (metadata?.clientSecret as string) || this.clientSecret;
     if (!clientId || !clientSecret) {
       throw new Error('Google OAuth Client ID and Secret are required to refresh YouTube tokens');
     }
@@ -134,7 +132,7 @@ export class YouTubeAdapter implements PlatformAdapter {
       );
       if (!res.ok) return false;
       const data = await res.json();
-      return Array.isArray(data.items) && data.items.some((channel: { id: string }) => channel.id === accountId);
+      return Array.isArray(data.items) && data.items.length === 1 && data.items[0]?.id === accountId;
     } catch {
       return false;
     }
@@ -157,6 +155,8 @@ export class YouTubeAdapter implements PlatformAdapter {
           'Content-Type': 'application/json; charset=UTF-8',
           'X-Upload-Content-Type': contentType,
         },
+        signal: AbortSignal.timeout(12_000),
+        redirect: 'error',
         body: JSON.stringify({
           snippet: {
             title: videoTitle,
@@ -198,21 +198,14 @@ export class YouTubeAdapter implements PlatformAdapter {
     }
 
     try {
+      if (!await this.validateToken(accessToken, request.accountId)) {
+        return { success: false, errorCode: 'RECONNECT', errorMessage: 'Reconnect the YouTube channel selected for this post.' };
+      }
       const videoTitle = (title || text.split('\n')[0] || 'SocialSync AI Video').substring(0, 100);
-      const videoDescription = `${text}\n\nPublished automatically via SocialSync AI.`;
+      const videoDescription = text;
       const requestedPrivacy = request.youtubePrivacy || 'public';
 
-      let actualInitRes = await this.initializeUpload(accessToken, videoTitle, videoDescription, tags, requestedPrivacy, uploadMime);
-
-      if (actualInitRes.status === 403 && requestedPrivacy === 'public') {
-        console.warn('[YouTubeAdapter] Public upload returned 403. Retrying with unlisted privacy for unverified app compatibility...');
-        actualInitRes = await this.initializeUpload(accessToken, videoTitle, videoDescription, tags, 'unlisted', uploadMime);
-      }
-
-      if (actualInitRes.status === 403 && requestedPrivacy !== 'private') {
-        console.warn('[YouTubeAdapter] Unlisted upload returned 403. Retrying with private privacy for restricted API project...');
-        actualInitRes = await this.initializeUpload(accessToken, videoTitle, videoDescription, tags, 'private', uploadMime);
-      }
+      const actualInitRes = await this.initializeUpload(accessToken, videoTitle, videoDescription, tags, requestedPrivacy, uploadMime);
 
       if (!actualInitRes.ok) {
         const errJson = await actualInitRes.json().catch(() => ({}));
@@ -227,18 +220,19 @@ export class YouTubeAdapter implements PlatformAdapter {
           actionRequired: isAuthErr
             ? 'Go to Social Accounts, reconnect YouTube with a fresh token, and click Retry on this post.'
             : actualInitRes.status === 403
-              ? (googleReason ? `YouTube rejected upload (${googleReason}). Set video privacy to Private.` : 'YouTube upload rejected (403). Check quota and video privacy in Google Cloud Console.')
+              ? 'Check channel permissions, the upload quota, and the API project status in Google Cloud.'
               : undefined,
           rawResponse: errJson,
         };
       }
 
-      const location = actualInitRes.headers.get('Location') || actualInitRes.headers.get('location');
-      if (!location) {
+      const location = URL.parse(actualInitRes.headers.get('location') || '');
+      if (!location || !['https://www.googleapis.com', 'https://youtube.googleapis.com'].includes(location.origin) ||
+          location.username || location.password || location.pathname !== '/upload/youtube/v3/videos') {
         return {
           success: false,
           errorCode: 'NO_UPLOAD_URL',
-          errorMessage: 'YouTube resumable upload URL header not provided.',
+          errorMessage: 'YouTube did not return a valid upload session.'
         };
       }
 
@@ -252,9 +246,9 @@ export class YouTubeAdapter implements PlatformAdapter {
       }
 
       const videoBuffer = await videoFileRes.arrayBuffer();
-      const uploadRes = await fetch(location, {
+      const uploadRes = await fetch(location.toString(), {
         method: 'PUT',
-        redirect: 'follow',
+        redirect: 'error',
         signal: AbortSignal.timeout(120_000),
         headers: {
           'Content-Type': uploadMime,

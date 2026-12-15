@@ -1,6 +1,7 @@
 import { SocialPlatform } from '@/types';
 
 export interface OAuthUrlParams {
+  instagramLogin?: boolean;
   userId: string;
   redirectUri: string;
   state: string;
@@ -59,7 +60,7 @@ export interface PublishResult {
 export interface PlatformAdapter {
   platform: SocialPlatform;
   getAuthorizationUrl(params: OAuthUrlParams): string;
-  exchangeCodeForToken(code: string, redirectUri: string, options?: { facebookPageId?: string }): Promise<OAuthTokenResult>;
+  exchangeCodeForToken(code: string, redirectUri: string, options?: { facebookPageId?: string; instagramLogin?: boolean }): Promise<OAuthTokenResult>;
   refreshAccessToken?(refreshToken: string, metadata?: Record<string, unknown>): Promise<{ accessToken: string; expiresInSeconds?: number; refreshToken?: string }>;
   publish(request: PublishRequest): Promise<PublishResult>;
   validateToken(accessToken: string, accountId: string, metadata?: Record<string, any>): Promise<boolean>;

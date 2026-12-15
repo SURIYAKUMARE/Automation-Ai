@@ -4,6 +4,8 @@
 
 @layer base {
   :root {
+    --font-inter: "Segoe UI";
+    --font-plus-jakarta: "Segoe UI";
     /* SocialSync AI Light Theme Palette */
     --background: 210 40% 98%;      /* #F8FAFC Slate 50 */
     --foreground: 222 47% 11%;      /* #0F172A Slate 900 */
@@ -128,6 +130,59 @@
 
 .btn-gradient {
   @apply bg-gradient-to-r from-indigo-600 via-violet-600 to-purple-600 text-white shadow-sm shadow-indigo-500/20 hover:shadow-md hover:shadow-indigo-500/30 hover:brightness-110 active:scale-[0.99] transition-all duration-150;
+}
+
+.workspace-surface {
+  --background: 75 25% 96%;
+  --card: 70 30% 99%;
+  --foreground: 161 27% 13%;
+  --card-foreground: 161 27% 13%;
+  --primary: 156 52% 23%;
+  --primary-foreground: 0 0% 100%;
+  --muted: 75 20% 93%;
+  --muted-foreground: 151 10% 38%;
+  --accent: 78 52% 90%;
+  --accent-foreground: 157 43% 23%;
+  --border: 74 17% 86%;
+  --input: 74 17% 86%;
+  --ring: 156 52% 23%;
+}
+
+.dark .workspace-surface {
+  --background: 165 23% 8%;
+  --card: 160 18% 11%;
+  --card-foreground: 76 27% 94%;
+  --foreground: 76 27% 94%;
+  --primary: 76 76% 66%;
+  --primary-foreground: 161 27% 13%;
+  --muted: 160 15% 16%;
+  --muted-foreground: 145 10% 66%;
+  --accent: 155 23% 20%;
+  --accent-foreground: 76 76% 76%;
+  --border: 153 13% 22%;
+  --input: 153 13% 22%;
+  --ring: 76 76% 66%;
+}
+
+.workspace-hero {
+  @apply relative isolate overflow-hidden rounded-3xl px-5 py-7 text-white sm:p-9 lg:p-10;
+  background: radial-gradient(ellipse at 100% 0%, #315846 0%, transparent 58%), #152920;
+}
+
+.workspace-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(circle, #d8f66c40 1px, transparent 1px);
+  background-size: 18px 18px;
+  mask-image: linear-gradient(105deg, transparent 34%, #000 100%);
+}
+
+.workspace-surface .btn-gradient {
+  color: hsl(var(--primary-foreground));
+  background: hsl(var(--primary));
 }
 
 /* Subtle, minimal custom scrollbars */

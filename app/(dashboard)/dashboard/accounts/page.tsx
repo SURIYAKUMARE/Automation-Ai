@@ -26,8 +26,8 @@ const providers: { id: SocialPlatform; name: string; tag: string; description: s
     id: "instagram",
     name: "Instagram",
     tag: "Creator & Business",
-    description: "Connect a Business or Creator account linked to a Facebook Page you manage.",
-    permissions: "instagram_basic, instagram_content_publish, pages_show_list",
+    description: "Connect an Instagram Business or Creator account. Facebook Login requires a linked Page.",
+    permissions: "Professional account access and content publishing",
   },
   {
     id: "facebook",

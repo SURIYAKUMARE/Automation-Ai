@@ -25,7 +25,7 @@ export function Sidebar({ close }: { close?: () => void }) {
   return (
     <aside
       className={cn(
-        "flex h-full flex-col bg-card dark:bg-[#090D16] text-foreground border-r border-border transition-all duration-200 select-none z-30",
+        "flex h-full flex-col bg-card text-foreground border-r border-border transition-all duration-200 select-none z-30",
         close ? "w-full" : collapsed ? "w-[68px]" : "w-60 xl:w-[248px]"
       )}
     >
@@ -36,7 +36,7 @@ export function Sidebar({ close }: { close?: () => void }) {
           onClick={close}
           className="flex min-w-0 items-center gap-2.5 group"
         >
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-600 text-white shadow-md shadow-indigo-500/25">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
             <Layers size={16} className="transition-transform group-hover:scale-105" />
           </div>
           {!collapsed && (
@@ -108,18 +108,18 @@ export function Sidebar({ close }: { close?: () => void }) {
                     "flex h-8 items-center gap-2.5 rounded-md px-2 text-xs transition-colors font-medium relative",
                     collapsed && "justify-center px-0",
                     isActive
-                      ? "bg-gradient-to-r from-indigo-500/12 via-violet-500/10 to-transparent text-indigo-700 dark:text-indigo-300 font-semibold"
+                      ? "bg-accent text-accent-foreground font-semibold"
                       : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                   )}
                 >
                   {isActive && (
-                    <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-indigo-600 dark:bg-indigo-400" />
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-primary" />
                   )}
                   <Icon
                     size={15}
                     className={cn(
                       "shrink-0 transition-colors",
-                      isActive ? "text-indigo-600 dark:text-indigo-400" : "text-muted-foreground"
+                      isActive ? "text-primary" : "text-muted-foreground"
                     )}
                   />
                   {!collapsed && <span className="truncate">{label}</span>}
@@ -130,15 +130,7 @@ export function Sidebar({ close }: { close?: () => void }) {
         ))}
       </nav>
 
-      {/* Footer Info */}
-      {!collapsed && (
-        <div className="shrink-0 p-3 border-t border-border">
-          <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
-            <span className="text-[11px]">Pro Plan</span>
-            <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-medium">Active</span>
-          </div>
-        </div>
-      )}
+
     </aside>
   );
 }

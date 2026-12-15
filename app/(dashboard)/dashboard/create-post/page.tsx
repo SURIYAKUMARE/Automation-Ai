@@ -66,7 +66,7 @@ const PLATFORMS: PlatformOption[] = [
   { id: "facebook", name: "Facebook", tag: "Photo, Video, or Text", maxChars: 63206 },
   { id: "linkedin", name: "LinkedIn", tag: "Photo, Video, or Text", maxChars: 3000 },
   { id: "youtube", name: "YouTube", tag: "Video Only (MP4/MOV)", maxChars: 5000 },
-  { id: "whatsapp", name: "WhatsApp", tag: "Chat, Broadcast or Status via OpenWA", maxChars: 4096 },
+  { id: "whatsapp", name: "WhatsApp", tag: "Direct message", maxChars: 4096 },
 ];
 
 const QUICK_EMOJIS = ["🔥", "🚀", "✨", "💡", "👏", "👇", "📈", "🎯", "🙌", "❤️", "🤝", "⚡"];
@@ -74,6 +74,7 @@ const QUICK_EMOJIS = ["🔥", "🚀", "✨", "💡", "👏", "👇", "📈", "�
 interface PlatformContent {
   title?: string;
   caption: string;
+  generatedCaption?: boolean;
   hashtags: string;
   keywords?: string[];
   youtubePrivacy?: "private" | "unlisted" | "public";
@@ -118,6 +119,7 @@ export default function CreatePostPage() {
   // Platform selection
   const [accounts, setAccounts] = React.useState<Destination[]>([]);
   const [accountIds, setAccountIds] = React.useState<string[]>([]);
+  const [whatsappRecipient, setWhatsappRecipient] = React.useState("");
   const [brandOrgName, setBrandOrgName] = React.useState("");
   const connectedPlatforms = accounts.map((account) => account.platform);
   const [selectedPlatforms, setSelectedPlatforms] = React.useState<ActivePlatform[]>(["instagram"]);
@@ -437,15 +439,15 @@ export default function CreatePostPage() {
     createdBlobUrls.current.clear();
   }, []);
 
-  const generatedPlatforms = React.useRef<ActivePlatform[]>([]);
   const clearGeneratedCaptions = () => {
-    const platforms = generatedPlatforms.current;
-    generatedPlatforms.current = [];
     setSummary("");
-    if (platforms.length) setPlatformContents((previous) => {
+    setPlatformContents((previous) => {
       const updated = { ...previous };
-      for (const platform of platforms) {
-        updated[platform] = { caption: "", hashtags: "", youtubePrivacy: previous[platform].youtubePrivacy };
+      for (const platform of PLATFORMS) {
+        const content = previous[platform.id];
+        if (content.generatedCaption) {
+          updated[platform.id] = { caption: "", hashtags: "", youtubePrivacy: content.youtubePrivacy };
+        }
       }
       return updated;
     });
@@ -793,7 +795,7 @@ export default function CreatePostPage() {
   const updateCurrentCaption = (newCaption: string) => {
     setPlatformContents((prev) => ({
       ...prev,
-      [activeTab]: { ...prev[activeTab], caption: newCaption },
+      [activeTab]: { ...prev[activeTab], caption: newCaption, generatedCaption: false },
     }));
   };
 
@@ -959,12 +961,14 @@ export default function CreatePostPage() {
       }
       if (!res.ok) throw new Error(result.error || "Could not generate captions");
       setSummary(result.data?.summary || "");
-      generatedPlatforms.current = [...new Set([...generatedPlatforms.current, ...targetPlatforms])];
       setPlatformContents((previous) => {
         const updated = { ...previous };
         for (const p of targetPlatforms) {
           const variant = result.variants?.[p];
-          if (variant) {
+          const current = previous[p];
+          const autoGeneration = providedList.length > 0;
+          const manualCaption = current.caption.trim() && !current.generatedCaption;
+          if (variant && !(autoGeneration && manualCaption) && (autoGeneration || current.caption === platformContents[p].caption)) {
             const rawTags = variant.hashtags || [];
             const tags = autoIncludeRathinamTags
               ? mergeHashtags(rawTags, RATHINAM_DEFAULT_AUTO_TAGS, 30, true)
@@ -972,6 +976,7 @@ export default function CreatePostPage() {
             updated[p] = {
               ...variant,
               caption: variant.caption,
+              generatedCaption: true,
               title: variant.title || previous[p].title || result.data?.summary?.slice(0, 100),
               hashtags: tags,
               youtubePrivacy: previous[p].youtubePrivacy,
@@ -1008,7 +1013,9 @@ export default function CreatePostPage() {
       const missing = selectedPlatforms.find((p) => !platformContents[p].caption.trim());
       if (missing) {
         setActiveTab(missing);
-        toast.error(`Add a caption for ${missing}.`);
+        setMobileStep(2);
+        const name = PLATFORMS.find((platform) => platform.id === missing)?.name || missing;
+        toast.error(`Add a caption for ${name}.`);
         return;
       }
       if (selectedPlatforms.includes("instagram") && mediaItems.length === 0) {
@@ -1036,6 +1043,12 @@ export default function CreatePostPage() {
       }
     }
 
+    const whatsappPhone = whatsappRecipient.replace(/[\s()+-]/g, "");
+    if (!isDraft && selectedPlatforms.includes("whatsapp") && !/^[1-9]\d{7,14}$/.test(whatsappPhone)) {
+      setMobileStep(3);
+      toast.error("Enter a WhatsApp recipient with a country code.");
+      return;
+    }
     setIsPublishing(true);
     const notice = toast.loading(isDraft ? "Saving draft..." : customSchedule ? "Scheduling post..." : "Publishing to channels...");
     try {
@@ -1095,7 +1108,7 @@ export default function CreatePostPage() {
       }
 
       if (!isDraft && hasWhatsApp && !accounts.some((a) => a.platform === "whatsapp" && a.status === "active")) {
-        toast.error("OpenWA WhatsApp session is offline. Check OpenWA Gateway or connect a session in WhatsApp tab.", { id: notice });
+        toast.error("OpenWA WhatsApp session is offline. Link a device from the WhatsApp page.", { id: notice });
         setIsPublishing(false);
         return;
       }
@@ -1139,8 +1152,7 @@ export default function CreatePostPage() {
       if (hasWhatsApp && !isDraft) {
         try {
           const waAccount = accounts.find((a) => a.platform === "whatsapp");
-          const waPhone = waAccount?.account_handle?.replace(/\D/g, "");
-          if (!waPhone) throw new Error("Reconnect the WhatsApp destination before sending.");
+          if (!waAccount) throw new Error("Link a WhatsApp device before sending.");
           const waText = platformContents.whatsapp.caption.trim() ||
                          platformContents[activeTab]?.caption?.trim() ||
                          topicPrompt.trim();
@@ -1151,7 +1163,8 @@ export default function CreatePostPage() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              phoneNumber: waPhone,
+              phoneNumber: whatsappPhone,
+              sessionId: waAccount.id.replace(/^whatsapp-/, ""),
               message: fullMessage,
               ...(assetIds.length > 0 ? { mediaAssetIds: assetIds } : {}),
             }),
@@ -1172,7 +1185,7 @@ export default function CreatePostPage() {
       if (!hasSocial && hasWhatsApp) {
         if (waDispatched) toast.success("WhatsApp message sent", { id: notice });
         else toast.error(waErrorMsg || "WhatsApp did not confirm the send. Check the connection and try again.", { id: notice });
-        router.push("/dashboard/whatsapp");
+        if (waDispatched) router.push("/dashboard/whatsapp");
         return;
       }
 
@@ -2074,7 +2087,7 @@ export default function CreatePostPage() {
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-medium text-foreground">
-                  {activeTab === "youtube" ? "Video Description" : "Caption"}
+                  {activeTab === "youtube" ? "Video Description" : activeTab === "linkedin" ? "LinkedIn caption" : "Caption"}
                 </label>
                 <button
                   type="button"
@@ -2425,6 +2438,13 @@ export default function CreatePostPage() {
 
           {/* Action Buttons */}
           <div className="rounded-xl border border-border bg-card p-3.5 space-y-2">
+            {selectedPlatforms.includes("whatsapp") && (
+              <label className="block space-y-1.5 text-sm font-medium">
+                WhatsApp recipient
+                <input type="tel" className="w-full rounded-xl border border-border bg-background px-3 py-2"
+                  aria-label="WhatsApp recipient" placeholder="+91 98765 43210" value={whatsappRecipient} onChange={(event) => setWhatsappRecipient(event.target.value)} />
+              </label>
+            )}
             <Button
               type="button"
               variant="stitch"

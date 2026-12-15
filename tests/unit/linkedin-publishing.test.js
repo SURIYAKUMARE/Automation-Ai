@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { LinkedInAdapter } = require('../../integrations/linkedin/linkedin.adapter.ts');
 
-const fixture = { accessToken: 'fixture', accountId: 'example', text: 'Reviewed caption' };
+const fixture = { accessToken: 'fixture', accountId: 'example', text: 'Reviewed caption\n\nSecond paragraph #LinkedIn' };
 
 test('a server error during LinkedIn submission is not followed by another submission', async (t) => {
   const calls = [];
@@ -31,7 +31,13 @@ test('LinkedIn never publishes a text-only substitute for an unavailable attachm
 
 test('LinkedIn accepts a publish receipt with the provider post ID header', async (t) => {
   const receipt = 'urn:li:ugcPost:123456789';
-  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 201, headers: { 'x-restli-id': receipt } }));
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(String(url), 'https://api.linkedin.com/v2/ugcPosts');
+    const body = JSON.parse(options.body);
+    assert.equal(body.author, 'urn:li:person:example');
+    assert.equal(body.specificContent['com.linkedin.ugc.ShareContent'].shareCommentary.text, fixture.text);
+    return new Response(null, { status: 201, headers: { 'x-restli-id': receipt } });
+  });
   const result = await new LinkedInAdapter().publish(fixture);
   assert.equal(result.success, true);
   assert.equal(result.externalPostId, receipt);
@@ -40,6 +46,7 @@ test('LinkedIn accepts a publish receipt with the provider post ID header', asyn
 test('LinkedIn uploads video parts, finalizes the asset and publishes only after it is available', async (t) => {
   const video = 'urn:li:video:test-asset';
   const calls = [];
+  let rejectPublication = false;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const path = new URL(url);
     calls.push(path.pathname);
@@ -60,11 +67,20 @@ test('LinkedIn uploads video parts, finalizes the asset and publishes only after
     }
     if (path.pathname.startsWith('/rest/videos/')) return Response.json({ status: 'AVAILABLE' });
     assert.equal(path.pathname, '/rest/posts');
-    assert.equal(JSON.parse(options.body).content.media.id, video);
+    const post = JSON.parse(options.body);
+    assert.equal(post.content.media.id, video);
+    assert.equal(post.commentary, fixture.text);
+    if (rejectPublication) return new Response(null, { status: 503 });
     return new Response(null, { status: 201, headers: { 'x-restli-id': 'urn:li:ugcPost:test' } });
   });
   const result = await new LinkedInAdapter().publish({ ...fixture, mediaUrl: 'https://fixture.test/clip.mp4', mediaType: 'video' });
   assert.equal(result.externalPostId, 'urn:li:ugcPost:test');
   assert.deepEqual(calls, ['/clip.mp4', '/rest/videos', '/part1', '/part2', '/rest/videos',
     '/rest/videos/' + encodeURIComponent(video), '/rest/posts']);
+
+  calls.length = 0;
+  rejectPublication = true;
+  const rejected = await new LinkedInAdapter().publish({ ...fixture, mediaUrl: 'https://fixture.test/clip.mp4', mediaType: 'video' });
+  assert.equal(rejected.errorCode, 'LINKEDIN_API_503');
+  assert.equal(calls.filter((path) => path === '/rest/posts').length, 1);
 });
