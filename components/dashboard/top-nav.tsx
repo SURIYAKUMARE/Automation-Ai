@@ -76,7 +76,7 @@ export function TopNav() {
           />
           <div className="flex flex-col">
             <span className="text-sm font-bold tracking-tight text-foreground flex items-center">
-              SocialFlow <span className="ml-1 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent">AI</span>
+              SocialSync <span className="ml-1 rounded-md bg-accent px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent-foreground">AI</span>
             </span>
             <span className="text-[10px] text-muted-foreground font-mono">
               Cross-Platform Distribution Engine

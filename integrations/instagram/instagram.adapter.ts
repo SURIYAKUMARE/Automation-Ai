@@ -365,7 +365,7 @@ export class InstagramAdapter implements PlatformAdapter {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: childParams.toString(),
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(20_000),
           });
           if (!childRes.ok) {
             const errJson = await childRes.json().catch(() => ({}));
@@ -390,7 +390,7 @@ export class InstagramAdapter implements PlatformAdapter {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: carouselParams.toString(),
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(20_000),
         });
         if (!carouselRes.ok) {
           const errJson = await carouselRes.json().catch(() => ({}));
@@ -425,7 +425,7 @@ export class InstagramAdapter implements PlatformAdapter {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: containerParams.toString(),
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(20_000),
         }).catch(() => null);
 
         if (!createRes) {

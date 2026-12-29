@@ -66,7 +66,7 @@ export function ContentPlanner() {
               title: idea.suggestedTitle,
               prompt: `${idea.focus}\n\n${idea.rationale}`,
             }).toString()}`}
-            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+            className="text-xs font-semibold text-primary hover:underline"
           >
             Draft in Composer →
           </Link>

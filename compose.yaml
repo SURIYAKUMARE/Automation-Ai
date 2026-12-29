@@ -13,7 +13,14 @@ services:
       OPENWA_API_URL: http://openwa:2785
       OPENWA_API_KEY: ${OPENWA_API_KEY:?Set OPENWA_API_KEY in .env}
     depends_on:
-      - openwa
+      openwa:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
 
   publishing-worker:
     <<: *socialsync
@@ -22,7 +29,8 @@ services:
       WORKER_APP_URL: http://website:3000
       OPENWA_API_KEY: ""
     depends_on:
-      - website
+      website:
+        condition: service_started
 
   openwa:
     image: ${OPENWA_IMAGE:-rmyndharis/openwa:latest}
@@ -35,6 +43,12 @@ services:
       ENABLE_SWAGGER: "false"
     volumes:
       - openwa-data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:2785/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
 volumes:
   openwa-data:

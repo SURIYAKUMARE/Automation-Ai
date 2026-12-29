@@ -194,19 +194,20 @@ export default function CreatePostPage() {
   const [topicPrompt, setTopicPrompt] = React.useState("");
   const [language, setLanguage] = React.useState<"English" | "Tamil" | "Tanglish">("English");
   const [tone, setTone] = React.useState<SupportedTone>("Professional");
-  const [hashtagLimit, setHashtagLimit] = React.useState(8);
+  const [hashtagLimit, setHashtagLimit] = React.useState(12);
   const [summary, setSummary] = React.useState("");
   const [review, setReview] = React.useState(false);
   const [uploadProgress, setUploadProgress] = React.useState<number | null>(null);
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [autoGenerate, setAutoGenerate] = React.useState(true);
-  const [autoIncludeRathinamTags, setAutoIncludeRathinamTags] = React.useState(false);
+  const [autoIncludeRathinamTags, setAutoIncludeRathinamTags] = React.useState(true);
   const [showAllRathinamChips, setShowAllRathinamChips] = React.useState(false);
 
   React.useEffect(() => {
     try {
       const saved = localStorage.getItem("socialsync_auto_rathinam_tags");
-      if (saved === "false") setAutoIncludeRathinamTags(false);
+      if (saved === "true") setAutoIncludeRathinamTags(true);
+      else if (saved === "false") setAutoIncludeRathinamTags(false);
     } catch {
       // ignore
     }
@@ -1076,15 +1077,23 @@ export default function CreatePostPage() {
       const hasSocial = socialPlatforms.length > 0;
       const hasWhatsApp = selectedPlatforms.includes("whatsapp");
 
-      const postVariants = socialPlatforms.map((platform) => ({
-        platform,
-        caption: platformContents[platform].caption,
-        title: platform === "youtube" ? ytVideoTitle : (platformContents[platform].title?.trim() || undefined),
-        hashtags: platformContents[platform].hashtags.split(/\s+/).filter((t) => t.length > 1),
-        keywords: platformContents[platform].keywords,
-        youtube_privacy: platform === "youtube" ? (platformContents.youtube.youtubePrivacy || "public") : undefined,
-        alt_text: platformContents[platform].alt_text,
-      }));
+      const postVariants = socialPlatforms.map((platform) => {
+        const rawTags = platformContents[platform].hashtags.split(/\s+/).filter((t) => t.length > 1);
+        const finalTags = autoIncludeRathinamTags
+          ? parseHashtagList([...rawTags, ...RATHINAM_DEFAULT_AUTO_TAGS]).slice(0, 30)
+          : parseHashtagList(rawTags).slice(0, 30);
+        return {
+          platform,
+          caption: platformContents[platform].caption,
+          title: platform === "youtube" ? ytVideoTitle : (platformContents[platform].title?.trim() || undefined),
+          hashtags: finalTags,
+          keywords: platform === "youtube"
+            ? Array.from(new Set(["Rathinam Technical Campus", "RTC Coimbatore", ...(platformContents[platform].keywords || [])])).slice(0, 15)
+            : platformContents[platform].keywords,
+          youtube_privacy: platform === "youtube" ? (platformContents.youtube.youtubePrivacy || "public") : undefined,
+          alt_text: platformContents[platform].alt_text,
+        };
+      });
 
       // Resolve ALL user-selected accounts per platform (supports multiple Facebook pages / channels)
       const targets = socialPlatforms.flatMap((platform) => {
@@ -1113,8 +1122,16 @@ export default function CreatePostPage() {
         return;
       }
 
-      const postTitle = (selectedPlatforms.includes("youtube") ? ytVideoTitle : platformContents[activeTab].title?.trim()) ||
-        platformContents[activeTab].caption.slice(0, 50) || "Social Post";
+      const titlePlatform = activeTab !== "whatsapp" ? activeTab : (socialPlatforms[0] || activeTab);
+      const postTitle = (selectedPlatforms.includes("youtube") ? ytVideoTitle : platformContents[titlePlatform].title?.trim()) ||
+        platformContents[titlePlatform].caption.slice(0, 50) || "Social Post";
+
+      const baseScheduleMs = customSchedule ? Date.parse(scheduledDateTime) : NaN;
+      const recurrences = customSchedule && !review && !isDraft && Number.isFinite(baseScheduleMs) && weeklyOccurrences > 1
+        ? Array.from({ length: Math.min(weeklyOccurrences - 1, 7) }, (_, idx) =>
+            new Date(baseScheduleMs + (idx + 1) * 7 * 86_400_000).toISOString()
+          )
+        : [];
 
       // If social platforms are selected, persist campaign via posts API
       let data: any = null;
@@ -1138,7 +1155,7 @@ export default function CreatePostPage() {
             postVariants: postVariants,
             postTargets: isDraft ? [] : targets,
             scheduledFor: customSchedule ? new Date(scheduledDateTime).toISOString() : null,
-            weeklyOccurrences: customSchedule && !review ? weeklyOccurrences : 1,
+            recurrences,
           }),
         });
 
@@ -1154,9 +1171,12 @@ export default function CreatePostPage() {
           const waAccount = accounts.find((a) => a.platform === "whatsapp");
           if (!waAccount) throw new Error("Link a WhatsApp device before sending.");
           const waText = platformContents.whatsapp.caption.trim() ||
-                         platformContents[activeTab]?.caption?.trim() ||
+                         platformContents[titlePlatform]?.caption?.trim() ||
                          topicPrompt.trim();
-          const waTags = platformContents.whatsapp.hashtags.trim();
+          const waRawTags = platformContents.whatsapp.hashtags.trim();
+          const waTags = autoIncludeRathinamTags
+            ? mergeHashtags(waRawTags, RATHINAM_DEFAULT_AUTO_TAGS, 30, false)
+            : waRawTags;
           const fullMessage = [waText, waTags].filter(Boolean).join("\n\n");
 
           const waRes = await fetch("/api/whatsapp/send", {
@@ -1199,14 +1219,16 @@ export default function CreatePostPage() {
         const resultTargets: { platform: string; status: string; error_message?: string }[] = data?.post?.post_targets || [];
         const okCount = resultTargets.filter((t) => t.status === "published" || t.status === "processing").length + (waDispatched ? 1 : 0);
         const failedTargets = resultTargets.filter((t) => t.status === "failed" || t.status === "reauthorization_required");
-        if (failedTargets.length > 0 && okCount === 0) {
+        const waFailed = hasWhatsApp && !waDispatched;
+        const failedCount = failedTargets.length + (waFailed ? 1 : 0);
+        if (failedCount > 0 && okCount === 0) {
           toast.error(
-            `Publishing failed (${failedTargets.map((f) => f.platform).join(", ")}): ${failedTargets[0].error_message || "Check Accounts or History Audit"}`,
+            `Publishing failed (${[...failedTargets.map((f) => f.platform), ...(waFailed ? ["whatsapp"] : [])].join(", ")}): ${failedTargets[0]?.error_message || waErrorMsg || "Check Accounts or History Audit"}`,
             { id: notice, duration: 7000 }
           );
-        } else if (failedTargets.length > 0) {
+        } else if (failedCount > 0) {
           toast.warning(
-            `Published to ${okCount} channel${okCount === 1 ? "" : "s"}, ${failedTargets.length} failed (${failedTargets[0].error_message || "inspect History"})`,
+            `Published to ${okCount} channel${okCount === 1 ? "" : "s"}, ${failedCount} failed (${failedTargets[0]?.error_message || waErrorMsg || "inspect History"})`,
             { id: notice, duration: 7000 }
           );
         } else if (resultTargets.length > 0) {
@@ -1233,15 +1255,15 @@ export default function CreatePostPage() {
     <div className="space-y-6">
       {/* Upload Progress Bar if active */}
       {uploadProgress !== null && (
-        <div className="p-3 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/50 dark:bg-indigo-950/20 space-y-1.5 animate-in fade-in">
-          <div className="flex items-center justify-between text-xs text-indigo-700 dark:text-indigo-300 font-medium">
+        <div className="p-3 rounded-lg border border-primary/20 bg-accent space-y-1.5 animate-in fade-in">
+          <div className="flex items-center justify-between text-xs text-accent-foreground font-medium">
             <span>Uploading media ({uploadProgress}%)...</span>
             <button type="button" onClick={() => uploadRequest.current?.abort()} className="underline hover:text-foreground">
               Cancel
             </button>
           </div>
-          <div className="h-1.5 w-full bg-indigo-100 dark:bg-indigo-900/50 rounded-full overflow-hidden">
-            <div className="h-full bg-indigo-600 transition-all duration-150" style={{ width: `${uploadProgress}%` }} />
+          <div className="h-1.5 w-full bg-accent rounded-full overflow-hidden">
+            <div className="h-full bg-primary transition-all duration-150" style={{ width: `${uploadProgress}%` }} />
           </div>
         </div>
       )}
@@ -1249,10 +1271,10 @@ export default function CreatePostPage() {
       {/* Header with Title and Mobile Step Wizard */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-border/80">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 uppercase tracking-wider">
-            <Sparkles className="size-3" />
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-primary uppercase tracking-[0.14em]">
+            <Sparkles className="size-3.5" />
             <span>AI Publishing Studio</span>
-          </div>
+          </p>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
             Create Post
           </h1>
@@ -1326,7 +1348,7 @@ export default function CreatePostPage() {
                     className={cn(
                       "w-full p-2.5 rounded-lg border text-left transition-colors flex items-center justify-between group",
                       isSelected
-                        ? "border-indigo-600/60 bg-indigo-50/50 dark:bg-indigo-950/20 text-foreground"
+                        ? "border-primary/50 bg-accent text-foreground"
                         : "border-border hover:bg-muted/40 text-muted-foreground"
                     )}
                   >
@@ -1350,7 +1372,7 @@ export default function CreatePostPage() {
                       className={cn(
                         "size-4 rounded flex items-center justify-center border transition-colors shrink-0",
                         isSelected
-                          ? "bg-indigo-600 text-white border-indigo-600"
+                          ? "bg-primary text-primary-foreground border-primary"
                           : "border-border bg-background"
                       )}
                     >
@@ -1393,7 +1415,7 @@ export default function CreatePostPage() {
                           const checked = e.target.checked;
                           setAccountIds((curr) => (checked ? [...curr, account.id] : curr.filter((id) => id !== account.id)));
                         }}
-                        className="rounded border-border text-indigo-600 focus:ring-indigo-500"
+                        className="rounded border-border text-primary focus:ring-primary"
                       />
                       <PlatformIcon platform={account.platform} className="size-3.5 shrink-0" />
                       <span className="truncate font-medium">{account.account_name}</span>
@@ -1414,7 +1436,7 @@ export default function CreatePostPage() {
                 type="checkbox"
                 checked={isScheduled}
                 onChange={(e) => setIsScheduled(e.target.checked)}
-                className="size-4 rounded border-border text-indigo-600 cursor-pointer"
+                className="size-4 rounded border-border text-primary cursor-pointer"
               />
             </div>
 
@@ -1484,7 +1506,7 @@ export default function CreatePostPage() {
               type="button"
               variant="stitch"
               onClick={() => setMobileStep(2)}
-              className="w-full h-10 text-xs font-medium gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white"
+              className="w-full h-10 text-xs font-medium gap-1.5 bg-primary hover:brightness-110 text-primary-foreground"
             >
               <span>Continue to Media &amp; Captions</span>
               <ChevronRight className="size-4" />
@@ -1545,7 +1567,7 @@ export default function CreatePostPage() {
                   type="checkbox"
                   checked={autoGenerate}
                   onChange={(e) => setAutoGenerate(e.target.checked)}
-                  className="rounded border-border text-indigo-600"
+                  className="rounded border-border text-primary"
                 />
                 <span>Auto-generate captions</span>
               </label>
@@ -1588,12 +1610,12 @@ export default function CreatePostPage() {
                 className={cn(
                   "p-3 rounded-lg border text-left transition-all flex flex-col justify-between group cursor-pointer relative",
                   mediaPreview && !isVideo
-                    ? "border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40 ring-1 ring-indigo-600/50"
-                    : "border-border hover:border-indigo-400/60 bg-background hover:bg-muted/30"
+                    ? "border-primary bg-accent ring-1 ring-primary/40"
+                    : "border-border hover:border-primary/45 bg-background hover:bg-muted/30"
                 )}
               >
                 <div className="flex items-center justify-between w-full mb-1">
-                  <div className="size-7 rounded-md bg-indigo-100 dark:bg-indigo-900/50 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+                  <div className="size-7 rounded-md bg-accent flex items-center justify-center text-primary ">
                     {mediaItems.length > 1 && !isVideo ? <Layers className="size-4" /> : <ImageIcon className="size-4" />}
                   </div>
                   {mediaPreview && !isVideo ? (
@@ -1611,7 +1633,7 @@ export default function CreatePostPage() {
                   <p className="text-[10px] text-muted-foreground mt-0.5">
                     Single or Multi-Image Carousel
                   </p>
-                  <p className="text-[9px] text-indigo-600 dark:text-indigo-400 font-medium mt-1">
+                  <p className="text-[9px] text-primary font-medium mt-1">
                     Instagram • Facebook • LinkedIn
                   </p>
                 </div>
@@ -1623,12 +1645,12 @@ export default function CreatePostPage() {
                 className={cn(
                   "p-3 rounded-lg border text-left transition-all flex flex-col justify-between group cursor-pointer relative",
                   mediaPreview && isVideo
-                    ? "border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40 ring-1 ring-indigo-600/50"
-                    : "border-border hover:border-indigo-400/60 bg-background hover:bg-muted/30"
+                    ? "border-primary bg-accent ring-1 ring-primary/40"
+                    : "border-border hover:border-primary/45 bg-background hover:bg-muted/30"
                 )}
               >
                 <div className="flex items-center justify-between w-full mb-1">
-                  <div className="size-7 rounded-md bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-600 dark:text-purple-400">
+                  <div className="size-7 rounded-md bg-accent flex items-center justify-center text-primary ">
                     <Video className="size-4" />
                   </div>
                   {mediaPreview && isVideo ? (
@@ -1646,7 +1668,7 @@ export default function CreatePostPage() {
                   <p className="text-[10px] text-muted-foreground mt-0.5">
                     MP4, QuickTime, WebM
                   </p>
-                  <p className="text-[9px] text-purple-600 dark:text-purple-400 font-medium mt-1">
+                  <p className="text-[9px] text-primary font-medium mt-1">
                     YouTube Only Video • Reels • All
                   </p>
                 </div>
@@ -1720,7 +1742,7 @@ export default function CreatePostPage() {
                             appendPhotosRef.current = true;
                             photoInputRef.current?.click();
                           }}
-                          className="shrink-0 w-16 aspect-square rounded-md border-2 border-dashed border-border hover:border-indigo-500/60 flex flex-col items-center justify-center text-[10px] text-muted-foreground hover:text-indigo-600 cursor-pointer gap-0.5"
+                          className="shrink-0 w-16 aspect-square rounded-md border-2 border-dashed border-border hover:border-primary/20 flex flex-col items-center justify-center text-[10px] text-muted-foreground hover:text-primary cursor-pointer gap-0.5"
                         >
                           <Plus className="size-4" />
                           <span>Add</span>
@@ -1754,7 +1776,7 @@ export default function CreatePostPage() {
                           photoInputRef.current?.click();
                         }
                       }}
-                      className="text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 font-medium text-[11px] cursor-pointer"
+                      className="text-primary hover:underline flex items-center gap-1 font-medium text-[11px] cursor-pointer"
                     >
                       <UploadCloud className="size-3.5" /> Replace
                     </button>
@@ -1776,10 +1798,10 @@ export default function CreatePostPage() {
                   const files = Array.from(e.dataTransfer.files);
                   if (files.length) void chooseFiles(files, false);
                 }}
-                className="border-2 border-dashed border-border hover:border-indigo-500/60 rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer transition-all text-center space-y-2 bg-gradient-to-b from-muted/20 to-indigo-500/[0.03] hover:from-indigo-500/[0.06] hover:to-violet-500/[0.04]"
+                className="border-2 border-dashed border-border hover:border-primary/45 rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer transition-all text-center space-y-2 bg-muted/25 hover:bg-accent/50"
               >
-                <div className="size-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
-                  <UploadCloud className="size-5 text-indigo-600 dark:text-indigo-400" />
+                <div className="size-10 rounded-xl bg-accent border border-primary/20 flex items-center justify-center">
+                  <UploadCloud className="size-5 text-primary " />
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-foreground">Or drag &amp; drop photos (up to 10) or a video here</p>
@@ -1815,54 +1837,54 @@ export default function CreatePostPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                 {/* LinkedIn */}
-                <div className="p-1.5 rounded-md border border-border/80 bg-background flex items-center justify-between">
-                  <span className="font-medium text-foreground">LinkedIn</span>
-                  <span className="font-mono text-emerald-600 dark:text-emerald-400 flex items-center gap-0.5">
-                    <CheckCircle2 className="size-3" /> {mediaPreview ? (isVideo ? "Video" : mediaItems.length > 1 ? `${mediaItems.length} Photos` : "Photo") : "Text"}
+                <div className="p-2 rounded-lg border border-border/80 bg-background flex flex-col gap-0.5">
+                  <span className="font-semibold text-foreground">LinkedIn</span>
+                  <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="size-3 shrink-0" /> {mediaPreview ? (isVideo ? "Video OK" : mediaItems.length > 1 ? `${mediaItems.length} Photos` : "Photo OK") : "Text OK"}
                   </span>
                 </div>
 
                 {/* Facebook */}
-                <div className="p-1.5 rounded-md border border-border/80 bg-background flex items-center justify-between">
-                  <span className="font-medium text-foreground">Facebook</span>
-                  <span className="font-mono text-emerald-600 dark:text-emerald-400 flex items-center gap-0.5">
-                    <CheckCircle2 className="size-3" /> {mediaPreview ? (isVideo ? "Video" : mediaItems.length > 1 ? `${mediaItems.length} Photos` : "Photo") : "Text"}
+                <div className="p-2 rounded-lg border border-border/80 bg-background flex flex-col gap-0.5">
+                  <span className="font-semibold text-foreground">Facebook</span>
+                  <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="size-3 shrink-0" /> {mediaPreview ? (isVideo ? "Video OK" : mediaItems.length > 1 ? `${mediaItems.length} Photos` : "Photo OK") : "Text OK"}
                   </span>
                 </div>
 
                 {/* Instagram */}
-                <div className="p-1.5 rounded-md border border-border/80 bg-background flex items-center justify-between">
-                  <span className="font-medium text-foreground">Instagram</span>
+                <div className="p-2 rounded-lg border border-border/80 bg-background flex flex-col gap-0.5">
+                  <span className="font-semibold text-foreground">Instagram</span>
                   {mediaPreview ? (
-                    <span className="font-mono text-emerald-600 dark:text-emerald-400 flex items-center gap-0.5">
-                      <CheckCircle2 className="size-3" /> {isVideo ? "Reel" : mediaItems.length > 1 ? "Carousel" : "Photo"}
+                    <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                      <CheckCircle2 className="size-3 shrink-0" /> {isVideo ? "Reel OK" : mediaItems.length > 1 ? "Carousel OK" : "Photo OK"}
                     </span>
                   ) : (
-                    <span className="font-mono text-amber-600 dark:text-amber-400 flex items-center gap-0.5">
-                      <AlertCircle className="size-3" /> Need media
+                    <span className="font-mono text-[10px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
+                      <AlertCircle className="size-3 shrink-0" /> Need media
                     </span>
                   )}
                 </div>
 
                 {/* YouTube */}
                 <div className={cn(
-                  "p-1.5 rounded-md border flex items-center justify-between",
+                  "p-2 rounded-lg border flex flex-col gap-0.5",
                   isVideo
                     ? "border-emerald-300 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20"
                     : mediaPreview
                     ? "border-amber-300 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20"
                     : "border-border/80 bg-background"
                 )}>
-                  <span className="font-medium text-foreground">YouTube</span>
+                  <span className="font-semibold text-foreground">YouTube</span>
                   {isVideo ? (
-                    <span className="font-mono text-emerald-600 dark:text-emerald-400 flex items-center gap-0.5">
-                      <CheckCircle2 className="size-3" /> Video OK
+                    <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                      <CheckCircle2 className="size-3 shrink-0" /> Video OK
                     </span>
                   ) : (
-                    <span className="font-mono text-amber-600 dark:text-amber-400 flex items-center gap-0.5">
-                      <AlertCircle className="size-3" /> Video only
+                    <span className="font-mono text-[10px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
+                      <AlertCircle className="size-3 shrink-0" /> Video only
                     </span>
                   )}
                 </div>
@@ -1903,7 +1925,7 @@ export default function CreatePostPage() {
                       onClick={() => void handleAutoFormatPhoto("jpeg")}
                       className={cn(
                         "px-2 py-0.5 rounded text-[10px] font-medium border transition-colors cursor-pointer",
-                        targetPhotoFormat === "jpeg" ? "bg-indigo-600 text-white border-indigo-600" : "border-border bg-card text-muted-foreground hover:text-foreground"
+                        targetPhotoFormat === "jpeg" ? "bg-primary text-primary-foreground border-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"
                       )}
                     >
                       JPEG 1080p
@@ -1913,7 +1935,7 @@ export default function CreatePostPage() {
                       onClick={() => void handleAutoFormatPhoto("png")}
                       className={cn(
                         "px-2 py-0.5 rounded text-[10px] font-medium border transition-colors cursor-pointer",
-                        targetPhotoFormat === "png" ? "bg-indigo-600 text-white border-indigo-600" : "border-border bg-card text-muted-foreground hover:text-foreground"
+                        targetPhotoFormat === "png" ? "bg-primary text-primary-foreground border-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"
                       )}
                     >
                       PNG 1080p
@@ -1928,7 +1950,7 @@ export default function CreatePostPage() {
           <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-border">
               <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <Sparkles className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+                <Sparkles className="size-3.5 text-primary " />
                 <span>AI Assistant</span>
               </h2>
               <div className="flex items-center gap-1">
@@ -1966,7 +1988,7 @@ export default function CreatePostPage() {
                       updateCurrentTitle(tpl.title);
                       toast.info(`Loaded ${tpl.label} prompt`);
                     }}
-                    className="rounded-md border border-indigo-500/25 bg-indigo-500/5 hover:bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300 transition-colors"
+                    className="rounded-md border border-primary/20 bg-accent/60 hover:bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors"
                   >
                     {tpl.label}
                   </button>
@@ -1978,9 +2000,9 @@ export default function CreatePostPage() {
                   type="checkbox"
                   checked={autoIncludeRathinamTags}
                   onChange={(e) => toggleAutoRathinamTags(e.target.checked)}
-                  className="rounded border-border text-indigo-600 focus:ring-indigo-500"
+                  className="rounded border-border text-primary focus:ring-primary"
                 />
-                <span>Auto-include <span className="font-mono text-indigo-600 dark:text-indigo-400">#RathinamTechnicalCampus</span> hashtags</span>
+                <span>Auto-include <span className="font-mono text-primary ">#RathinamTechnicalCampus</span> hashtags</span>
               </label>
 
               <div className="text-xs">
@@ -2026,7 +2048,7 @@ export default function CreatePostPage() {
                       className={cn(
                         "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors shrink-0",
                         isActive
-                          ? "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold"
+                          ? "bg-accent text-accent-foreground font-semibold"
                           : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                       )}
                     >
@@ -2160,7 +2182,7 @@ export default function CreatePostPage() {
                   )}
                   {currentContent.alternatives && currentContent.alternatives.length > 0 && (
                     <div className="space-y-1.5">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 block">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-primary block">
                         Alternative AI Captions (click to apply)
                       </span>
                       <div className="space-y-1">
@@ -2172,9 +2194,9 @@ export default function CreatePostPage() {
                               updateCurrentCaption(alt);
                               toast.success(`Applied Alternative #${idx + 1} for ${activeTab}`);
                             }}
-                            className="w-full text-left rounded-md border border-border bg-background hover:border-indigo-500/40 hover:bg-indigo-500/5 px-2.5 py-1.5 text-[11px] text-foreground line-clamp-2 transition-colors"
+                            className="w-full text-left rounded-md border border-border bg-background hover:border-primary/40 hover:bg-accent/60 px-2.5 py-1.5 text-[11px] text-foreground line-clamp-2 transition-colors"
                           >
-                            <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400 mr-1.5">
+                            <span className="font-mono text-[10px] text-primary mr-1.5">
                               #{idx + 1}
                             </span>
                             {alt}
@@ -2204,7 +2226,7 @@ export default function CreatePostPage() {
                       }));
                       toast.success("Added Rathinam Technical Campus YouTube keywords");
                     }}
-                    className="text-[10px] text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                    className="text-[10px] text-primary hover:underline font-medium"
                   >
                     + Add RTC Keywords
                   </button>
@@ -2268,7 +2290,7 @@ export default function CreatePostPage() {
                       });
                       toast.success(`Applied ${activeTab} hashtags to all ${selectedPlatforms.length} selected channels`);
                     }}
-                    className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                    className="text-primary hover:underline font-medium"
                   >
                     Apply to All Channels
                   </button>
@@ -2293,7 +2315,7 @@ export default function CreatePostPage() {
 
               <div className="rounded-lg border border-border/80 bg-muted/20 p-2.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-primary ">
                     Rathinam Technical Campus Packs
                   </span>
                   <button
@@ -2315,7 +2337,7 @@ export default function CreatePostPage() {
                         toast.success(`Added ${pack.label} hashtags`);
                       }}
                       title={pack.description}
-                      className="rounded-md border border-indigo-500/30 bg-background hover:bg-indigo-500/10 px-2 py-1 text-[10px] font-semibold text-foreground transition-colors"
+                      className="rounded-md border border-primary/25 bg-background hover:bg-accent px-2 py-1 text-[10px] font-semibold text-foreground transition-colors"
                     >
                       + {pack.label}
                     </button>
@@ -2328,7 +2350,7 @@ export default function CreatePostPage() {
                       );
                       toast.success("Added all Rathinam Technical Campus hashtags!");
                     }}
-                    className="rounded-md bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 text-[10px] font-semibold text-white transition-colors"
+                    className="rounded-md bg-primary hover:brightness-110 px-2.5 py-1 text-[10px] font-semibold text-primary-foreground transition-all"
                   >
                     + Add All #RathinamTechnicalCampus
                   </button>
@@ -2347,7 +2369,7 @@ export default function CreatePostPage() {
                         className={cn(
                           "rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors border",
                           active
-                            ? "border-indigo-600 bg-indigo-600/15 text-indigo-700 dark:text-indigo-300 font-semibold"
+                            ? "border-primary bg-accent text-accent-foreground font-semibold"
                             : "border-border bg-background text-muted-foreground hover:text-foreground"
                         )}
                       >
@@ -2375,7 +2397,7 @@ export default function CreatePostPage() {
               type="button"
               variant="stitch"
               onClick={() => setMobileStep(3)}
-              className="flex-1 h-9 text-xs font-medium gap-1 bg-indigo-600 hover:bg-indigo-700 text-white"
+              className="flex-1 h-9 text-xs font-medium gap-1 bg-primary hover:brightness-110 text-primary-foreground"
             >
               <span>Preview Post</span>
               <ChevronRight className="size-4" />
@@ -2409,7 +2431,7 @@ export default function CreatePostPage() {
                   className={cn(
                     "px-2.5 py-1 rounded-md text-[11px] font-medium capitalize flex items-center gap-1.5 border transition-colors shrink-0",
                     activeTab === p
-                      ? "border-indigo-600/60 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 font-semibold"
+                      ? "border-primary/50 bg-accent text-accent-foreground font-semibold"
                       : "border-border text-muted-foreground hover:bg-muted/40"
                   )}
                 >
@@ -2450,7 +2472,7 @@ export default function CreatePostPage() {
               variant="stitch"
               disabled={isPublishing || isGenerating}
               onClick={() => void handleSubmit(false)}
-              className="w-full h-10 text-xs font-semibold gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+              className="w-full h-10 text-xs font-semibold gap-1.5 rounded-lg bg-primary hover:brightness-110 text-primary-foreground shadow-xs"
             >
               <Send className="size-3.5" />
               <span>

@@ -353,7 +353,7 @@ export class LinkedInAdapter implements PlatformAdapter {
     try {
       const authorUrn = accountId.startsWith('urn:li:') ? accountId : `urn:li:person:${accountId}`;
       const apiVersion = process.env.LINKEDIN_API_VERSION || '202610';
-      const versionCandidates = [apiVersion, '202610', '202601', '202511', '202510', '202501'].filter(
+      const versionCandidates = [apiVersion, '202610', '202608', '202606', '202601', '202511'].filter(
         (v, idx, arr) => arr.indexOf(v) === idx
       );
 

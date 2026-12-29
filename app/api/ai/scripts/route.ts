@@ -106,7 +106,7 @@ const ScriptRequestSchema = z.object({
   tone: z.string().trim().max(40).default("Professional"),
   language: z.enum(["English", "Tamil", "Tanglish"]).default("English"),
   apiKey: z.string().trim().max(256).optional().default(""),
-  includeCampusHashtags: z.boolean().default(false),
+  includeCampusHashtags: z.boolean().default(true),
 });
 
 const GeneratedScriptSchema = z.object({

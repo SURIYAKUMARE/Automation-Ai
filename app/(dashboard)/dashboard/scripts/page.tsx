@@ -276,7 +276,7 @@ export default function ScriptStudioPage() {
                     setTopic(preset.topic);
                     void handleGenerate(preset.topic);
                   }}
-                  className="rounded-md border border-indigo-500/25 bg-indigo-500/5 hover:bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 transition-colors"
+                  className="rounded-md border border-primary/20 bg-accent/60 hover:bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-foreground transition-colors"
                 >
                   {preset.label}
                 </button>
@@ -486,7 +486,7 @@ export default function ScriptStudioPage() {
                         : prev
                     )
                   }
-                  className="h-7 text-[11px] border-indigo-500/30 text-indigo-600 dark:text-indigo-400"
+                  className="h-7 text-[11px] border-primary/25 text-primary "
                 >
                   + Official RTC Tags
                 </Button>
@@ -500,7 +500,7 @@ export default function ScriptStudioPage() {
                         : prev
                     )
                   }
-                  className="h-7 text-[11px] bg-indigo-600 hover:bg-indigo-700 text-white"
+                  className="h-7 text-[11px] bg-primary hover:brightness-110 text-primary-foreground"
                 >
                   + All #RathinamTechnicalCampus
                 </Button>

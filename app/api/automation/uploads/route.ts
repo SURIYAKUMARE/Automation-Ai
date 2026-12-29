@@ -9,6 +9,7 @@ import { InvalidMediaError, MediaToolsError, prepareStoredMedia } from '@/lib/pu
 import { postIdSchema, platformSchema } from '@/lib/publishing/campaign';
 import { mediaCompatibilityError, captionLimits } from '@/lib/publishing/compatibility';
 import { dispatchCampaign } from '@/lib/publishing/engine';
+import { parseHashtagList, RATHINAM_DEFAULT_AUTO_TAGS } from '@/lib/branding/rathinam';
 
 export const maxDuration = 180;
 
@@ -92,21 +93,26 @@ export async function POST(req: NextRequest) {
     stage = 'generate captions';
     const result = await generateSocialContent({
       ...media, targetPlatforms: platforms, language: settings.language, tone: 'Professional',
-      captionLength: 'detailed',
+      captionLength: 'detailed', hashtagLimit: 12,
       brand: asset.media_type === 'video' ? access.brand : null,
     });
     const variants = platforms.map((platform) => {
       const copy = result.platforms[platform];
       if (!copy) throw new Error('Missing generated copy for ' + platform);
-      const hashtags = copy.hashtags.slice(0, platform === 'instagram' ? 5 : 10);
+      const hashtags = parseHashtagList([...RATHINAM_DEFAULT_AUTO_TAGS, ...(copy.hashtags || [])]).slice(0, 12);
+      const keywords = platform === 'youtube'
+        ? Array.from(new Set(['Rathinam Technical Campus', 'RTC Coimbatore', ...(copy.keywords || [])])).slice(0, 15)
+        : copy.keywords;
       let caption = copy.caption;
       const maxLen = captionLimits[platform];
-      const tagsLen = hashtags.length ? 2 + hashtags.join(' ').length : 0;
+      const existingTags = new Set((caption.match(/#[\p{L}\p{M}\p{N}_]+/gu) || []).map((t: string) => t.toLowerCase()));
+      const extraTags = hashtags.filter((t) => !existingTags.has(t.toLowerCase()));
+      const tagsLen = extraTags.length ? 2 + extraTags.join(' ').length : 0;
       if (caption.length + tagsLen > maxLen) {
-        caption = caption.slice(0, Math.max(10, maxLen - tagsLen - 3)) + '...';
+        caption = caption.slice(0, Math.max(10, maxLen - tagsLen - 3)).trimEnd() + '...';
       }
       return {
-        platform, caption, title: copy.title, hashtags, keywords: copy.keywords,
+        platform, caption, title: copy.title, hashtags, keywords,
         language: settings.language, tone: 'Professional', call_to_action: copy.call_to_action || '',
         youtube_privacy: platform === 'youtube' ? settings.youtube_privacy : null,
         alt_text: platform === 'instagram' && asset.media_type === 'image' ? (copy.alt_text || result.summary.slice(0, 300)) : null,

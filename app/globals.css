@@ -4,75 +4,76 @@
 
 @layer base {
   :root {
-    --font-inter: "Segoe UI";
-    --font-plus-jakarta: "Segoe UI";
-    /* SocialSync AI Light Theme Palette */
-    --background: 210 40% 98%;      /* #F8FAFC Slate 50 */
-    --foreground: 222 47% 11%;      /* #0F172A Slate 900 */
+    --font-inter: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-plus-jakarta: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-    --card: 0 0% 100%;              /* #FFFFFF White */
-    --card-foreground: 222 47% 11%; /* #0F172A */
+    /* SocialSync Editorial Studio — Light Palette */
+    --background: 75 18% 96%;       /* #F5F6F2 Warm Alabaster */
+    --foreground: 158 26% 10%;      /* #13201B Deep Forest Ink */
+
+    --card: 0 0% 100%;              /* #FFFFFF Crisp Paper */
+    --card-foreground: 158 26% 10%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222 47% 11%;
+    --popover-foreground: 158 26% 10%;
 
-    --primary: 239 84% 67%;         /* #6366F1 Indigo 500 */
-    --primary-foreground: 0 0% 100%;
+    --primary: 158 46% 18%;         /* #194334 Deep Pine */
+    --primary-foreground: 72 68% 97%;
 
-    --secondary: 258 90% 66%;       /* #8B5CF6 Violet 500 */
+    --secondary: 156 38% 28%;       /* #2C624D Botanical Emerald */
     --secondary-foreground: 0 0% 100%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%; /* #64748B */
+    --muted: 80 14% 92%;            /* #EBEDE7 Soft Stone */
+    --muted-foreground: 155 10% 38%;/* #576B62 Muted Sage */
 
-    --accent: 258 90% 96%;
-    --accent-foreground: 258 90% 45%;
+    --accent: 75 56% 90%;           /* #EAF3D6 Soft Lime Tint */
+    --accent-foreground: 158 46% 18%;
 
-    --destructive: 0 84.2% 60.2%;   /* #EF4444 Red 500 */
+    --destructive: 0 72% 51%;       /* #DC2626 Crisp Crimson */
     --destructive-foreground: 0 0% 100%;
 
-    --success: 160 84% 39%;         /* #10B981 Emerald 500 */
+    --success: 156 66% 32%;         /* #1C885E Emerald */
     --success-foreground: 0 0% 100%;
 
-    --border: 214 32% 91%;          /* #E2E8F0 Slate 200 */
-    --input: 214 32% 91%;
-    --ring: 239 84% 67%;
+    --border: 80 12% 86%;           /* #DCDDDA Hairline Stone */
+    --input: 80 12% 84%;
+    --ring: 158 46% 24%;
 
-    --radius: 0.75rem;              /* 12px for modern SaaS rounded curves */
+    --radius: 0.75rem;
   }
 
   .dark {
-    /* SocialSync AI Dark Theme Palette (Linear/Vercel Obsidian) */
-    --background: 224 71% 4%;       /* #07090E Deep Obsidian */
-    --foreground: 210 40% 98%;      /* #F8FAFC */
+    /* SocialSync Editorial Studio — Dark Palette */
+    --background: 162 24% 6%;       /* #0B1310 Obsidian Pine */
+    --foreground: 80 20% 94%;       /* #F0F2EC Soft Ivory */
 
-    --card: 222 47% 8%;             /* #0E131F Dark Slate */
-    --card-foreground: 210 40% 98%;
+    --card: 160 20% 9%;             /* #121B18 Elevated Pine */
+    --card-foreground: 80 20% 94%;
 
-    --popover: 222 47% 8%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 160 20% 10%;
+    --popover-foreground: 80 20% 94%;
 
-    --primary: 239 84% 67%;         /* #6366F1 Indigo 500 */
-    --primary-foreground: 0 0% 100%;
+    --primary: 74 78% 66%;          /* #C9EC64 Editorial Lime */
+    --primary-foreground: 158 32% 10%;
 
-    --secondary: 258 90% 66%;       /* #8B5CF6 Violet 500 */
-    --secondary-foreground: 0 0% 100%;
+    --secondary: 158 32% 24%;       /* #2A5143 */
+    --secondary-foreground: 80 20% 94%;
 
-    --muted: 217 33% 14%;           /* #172033 */
-    --muted-foreground: 215 20% 65%;/* #94A3B8 */
+    --muted: 160 15% 15%;           /* #202C28 */
+    --muted-foreground: 145 10% 64%;/* #9AA9A2 */
 
-    --accent: 258 50% 18%;
-    --accent-foreground: 258 90% 80%;
+    --accent: 158 24% 18%;          /* #233931 */
+    --accent-foreground: 74 78% 72%;
 
-    --destructive: 0 62.8% 50%;
+    --destructive: 0 68% 58%;
     --destructive-foreground: 0 0% 100%;
 
-    --success: 160 84% 39%;
-    --success-foreground: 0 0% 100%;
+    --success: 154 58% 46%;
+    --success-foreground: 158 32% 8%;
 
-    --border: 217 33% 17%;          /* #1E293B Slate 800 */
-    --input: 217 33% 17%;
-    --ring: 239 84% 67%;
+    --border: 158 14% 18%;          /* #27342F */
+    --input: 158 14% 20%;
+    --ring: 74 78% 66%;
   }
 }
 
@@ -80,93 +81,52 @@
   * {
     @apply border-border;
   }
+  html {
+    scroll-behavior: smooth;
+  }
   body {
     @apply bg-background text-foreground antialiased font-sans;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+  h1, h2, h3 {
+    letter-spacing: -0.025em;
   }
   code, kbd, samp, pre {
     font-feature-settings: normal;
   }
 }
 
-/* Glassmorphism & Micro-Interactions */
-.glass-panel {
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(226, 232, 240, 0.85);
-}
-
-.dark .glass-panel {
-  background: rgba(14, 19, 31, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(30, 41, 59, 0.85);
-}
-
-.workspace-ambient {
-  background-image:
-    radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.06) 0px, transparent 45%),
-    radial-gradient(at 100% 0%, rgba(139, 92, 246, 0.05) 0px, transparent 40%);
-}
-
-.dark .workspace-ambient {
-  background-image:
-    radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.12) 0px, transparent 45%),
-    radial-gradient(at 100% 0%, rgba(139, 92, 246, 0.09) 0px, transparent 40%);
-}
-
+/* Unified studio surfaces */
+.studio-card,
 .saas-card {
-  @apply rounded-2xl border border-border/80 bg-card shadow-[0_1px_3px_rgba(15,23,42,0.04),0_4px_12px_rgba(15,23,42,0.02)] transition-all duration-200;
+  @apply rounded-2xl border border-border bg-card shadow-[0_1px_2px_rgba(16,27,23,0.04),0_6px_20px_-10px_rgba(16,27,23,0.08)] transition-all duration-200;
 }
 
+.dark .studio-card,
 .dark .saas-card {
-  @apply shadow-[0_1px_3px_rgba(0,0,0,0.25),0_6px_18px_rgba(0,0,0,0.18)];
+  @apply shadow-[0_1px_2px_rgba(0,0,0,0.35),0_10px_28px_-12px_rgba(0,0,0,0.5)];
 }
 
 .saas-card-interactive {
-  @apply saas-card hover:-translate-y-0.5 hover:border-indigo-500/35 hover:shadow-[0_8px_24px_rgba(99,102,241,0.08)];
+  @apply saas-card hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-[0_10px_28px_-12px_rgba(20,51,40,0.16)];
 }
 
-.btn-gradient {
-  @apply bg-gradient-to-r from-indigo-600 via-violet-600 to-purple-600 text-white shadow-sm shadow-indigo-500/20 hover:shadow-md hover:shadow-indigo-500/30 hover:brightness-110 active:scale-[0.99] transition-all duration-150;
+.dark .saas-card-interactive {
+  @apply hover:border-primary/40 hover:shadow-[0_12px_30px_-12px_rgba(0,0,0,0.65)];
+}
+
+.btn-gradient,
+.btn-studio-primary {
+  @apply bg-primary text-primary-foreground shadow-sm hover:brightness-110 active:scale-[0.99] transition-all duration-150;
 }
 
 .workspace-surface {
-  --background: 75 25% 96%;
-  --card: 70 30% 99%;
-  --foreground: 161 27% 13%;
-  --card-foreground: 161 27% 13%;
-  --primary: 156 52% 23%;
-  --primary-foreground: 0 0% 100%;
-  --muted: 75 20% 93%;
-  --muted-foreground: 151 10% 38%;
-  --accent: 78 52% 90%;
-  --accent-foreground: 157 43% 23%;
-  --border: 74 17% 86%;
-  --input: 74 17% 86%;
-  --ring: 156 52% 23%;
-}
-
-.dark .workspace-surface {
-  --background: 165 23% 8%;
-  --card: 160 18% 11%;
-  --card-foreground: 76 27% 94%;
-  --foreground: 76 27% 94%;
-  --primary: 76 76% 66%;
-  --primary-foreground: 161 27% 13%;
-  --muted: 160 15% 16%;
-  --muted-foreground: 145 10% 66%;
-  --accent: 155 23% 20%;
-  --accent-foreground: 76 76% 76%;
-  --border: 153 13% 22%;
-  --input: 153 13% 22%;
-  --ring: 76 76% 66%;
+  background-color: hsl(var(--background));
 }
 
 .workspace-hero {
-  @apply relative isolate overflow-hidden rounded-3xl px-5 py-7 text-white sm:p-9 lg:p-10;
-  background: radial-gradient(ellipse at 100% 0%, #315846 0%, transparent 58%), #152920;
+  @apply relative isolate overflow-hidden rounded-3xl px-6 py-7 text-white sm:p-9 lg:p-10 border border-[#244538];
+  background: radial-gradient(ellipse at 95% 0%, #285643 0%, transparent 55%), linear-gradient(135deg, #10241D 0%, #152E24 65%, #1A3A2E 100%);
 }
 
 .workspace-hero::before {
@@ -175,17 +135,28 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-image: radial-gradient(circle, #d8f66c40 1px, transparent 1px);
-  background-size: 18px 18px;
-  mask-image: linear-gradient(105deg, transparent 34%, #000 100%);
+  background-image: radial-gradient(circle, rgba(201, 236, 100, 0.22) 1px, transparent 1px);
+  background-size: 20px 20px;
+  mask-image: linear-gradient(110deg, transparent 38%, #000 100%);
 }
 
-.workspace-surface .btn-gradient {
-  color: hsl(var(--primary-foreground));
-  background: hsl(var(--primary));
+.hero-accent-cta {
+  background-color: #d6f46e;
+  color: #10241d;
 }
 
-/* Subtle, minimal custom scrollbars */
+.hero-accent-cta:hover {
+  background-color: #e2fa8e;
+}
+
+.glass-panel {
+  background: hsl(var(--card) / 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid hsl(var(--border));
+}
+
+/* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -198,5 +169,5 @@
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: hsl(var(--muted-foreground) / 0.5);
+  background: hsl(var(--muted-foreground) / 0.45);
 }

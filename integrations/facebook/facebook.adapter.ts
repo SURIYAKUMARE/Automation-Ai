@@ -137,6 +137,12 @@ export class FacebookAdapter implements PlatformAdapter {
   ): Promise<{ id: string } | PublishResult> {
     const endpoint = `https://graph.facebook.com/${version}/${accountId}/photos`;
 
+    const isAuthFailure = async (response: Response) => {
+      if (response.status === 401 || response.status === 403) return true;
+      const preview = await response.clone().json().catch(() => null);
+      return preview?.error?.code === 190 || preview?.error?.code === 200;
+    };
+
     if (imageUrl.startsWith('data:')) {
       const commaIdx = imageUrl.indexOf(',');
       const header = imageUrl.substring(0, commaIdx);
@@ -148,7 +154,7 @@ export class FacebookAdapter implements PlatformAdapter {
       formData.append('access_token', accessToken);
       formData.append('published', 'false');
       formData.append('source', new Blob([buf], { type: mime }), 'post-image.jpg');
-      const res = await fetch(endpoint, { method: 'POST', body: formData });
+      const res = await fetch(endpoint, { method: 'POST', body: formData, signal: AbortSignal.timeout(30_000) });
       if (!res.ok) return this.formatFbError(res.status, await res.json().catch(() => ({})));
       const data = await res.json();
       return { id: data.id };
@@ -162,9 +168,10 @@ export class FacebookAdapter implements PlatformAdapter {
         published: 'false',
         url: imageUrl,
       }).toString(),
+      signal: AbortSignal.timeout(30_000),
     });
 
-    if (!res.ok) {
+    if (!res.ok && !(await isAuthFailure(res))) {
       try {
         const photoRes = await fetch(imageUrl, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
         if (photoRes.ok) {
@@ -174,7 +181,7 @@ export class FacebookAdapter implements PlatformAdapter {
           formData.append('access_token', accessToken);
           formData.append('published', 'false');
           formData.append('source', new Blob([photoBuf], { type: cType }), 'photo.jpg');
-          res = await fetch(endpoint, { method: 'POST', body: formData });
+          res = await fetch(endpoint, { method: 'POST', body: formData, signal: AbortSignal.timeout(30_000) });
         }
       } catch {
         // Keep original response
@@ -280,10 +287,17 @@ export class FacebookAdapter implements PlatformAdapter {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: bodyParams.toString(),
+        signal: AbortSignal.timeout(effectiveType === 'video' ? 60_000 : 30_000),
       });
 
-      // If video upload with file_url was rejected, retry streaming the video buffer directly
-      if (!res.ok && effectiveType === 'video' && effectiveUrl) {
+      const shouldSkipFallback = async (response: Response) => {
+        if (response.status === 401 || response.status === 403 || response.status >= 500) return true;
+        const preview = await response.clone().json().catch(() => null);
+        return preview?.error?.code === 190 || preview?.error?.code === 200;
+      };
+
+      // If video upload with file_url was rejected for URL fetch/format reasons, retry streaming the video buffer directly
+      if (!res.ok && effectiveType === 'video' && effectiveUrl && !(await shouldSkipFallback(res))) {
         try {
           const videoRes = await fetch(effectiveUrl, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
           if (videoRes.ok) {
@@ -292,15 +306,15 @@ export class FacebookAdapter implements PlatformAdapter {
             formData.append('access_token', accessToken);
             formData.append('description', text);
             formData.append('source', new Blob([videoBuf], { type: 'video/mp4' }), 'video.mp4');
-            res = await fetch(endpoint, { method: 'POST', body: formData });
+            res = await fetch(endpoint, { method: 'POST', body: formData, signal: AbortSignal.timeout(90_000) });
           }
         } catch {
           // Keep original response
         }
       }
 
-      // If photo upload with url was rejected, retry streaming the image buffer directly
-      if (!res.ok && effectiveType !== 'video' && effectiveUrl) {
+      // If photo upload with url was rejected for URL fetch/format reasons, retry streaming the image buffer directly
+      if (!res.ok && effectiveType !== 'video' && effectiveUrl && !(await shouldSkipFallback(res))) {
         try {
           const photoRes = await fetch(effectiveUrl, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
           if (photoRes.ok) {
@@ -313,6 +327,7 @@ export class FacebookAdapter implements PlatformAdapter {
             res = await fetch(`https://graph.facebook.com/${version}/${accountId}/photos`, {
               method: 'POST',
               body: formData,
+              signal: AbortSignal.timeout(30_000),
             });
           }
         } catch {

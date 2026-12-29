@@ -27,7 +27,7 @@ const Generate = z.object({
   alternatives: z.boolean().default(false),
   captionLength: z.enum(['short', 'standard', 'detailed']).default('detailed'),
   hashtagLimit: z.number().int().min(0).max(30).optional(),
-  includeCampusHashtags: z.boolean().default(false),
+  includeCampusHashtags: z.boolean().default(true),
 });
 
 export async function POST(req: NextRequest) {
@@ -69,8 +69,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Add text context or a valid image or video preview' }, { status: 400 });
   }
   try {
+    const requestedLimit = options.hashtagLimit ?? 12;
     const { source, ...data } = await generateSocialContent({
       ...options,
+      hashtagLimit: Math.max(requestedLimit, includeCampusHashtags ? RATHINAM_DEFAULT_AUTO_TAGS.length + 4 : requestedLimit),
       userPrompt: rawContext,
       mediaBuffer: parsedMediaItems.length ? undefined : bytes,
       mediaItems: parsedMediaItems.length ? parsedMediaItems : undefined,
@@ -78,18 +80,17 @@ export async function POST(req: NextRequest) {
       mimeType: effectiveMime,
       brand: bytes || frames?.length ? (rawContext ? access.brand : null) : access.brand,
     });
-    const shouldAddCampusTags =
-      includeCampusHashtags;
-    if (shouldAddCampusTags && data.platforms) {
+    if (includeCampusHashtags && data.platforms) {
+      const cap = Math.min(30, Math.max(requestedLimit, RATHINAM_DEFAULT_AUTO_TAGS.length));
       for (const variant of Object.values(data.platforms)) {
         if (!variant) continue;
         variant.hashtags = parseHashtagList([
           ...RATHINAM_DEFAULT_AUTO_TAGS,
           ...(variant.hashtags || []),
-        ]).slice(0, options.hashtagLimit ?? 10);
+        ]).slice(0, cap);
       }
     }
-    return NextResponse.json({ success: true, data, variants: data.platforms, source, hashtagSource: 'AI relevance' });
+    return NextResponse.json({ success: true, data, variants: data.platforms, source, hashtagSource: includeCampusHashtags ? 'AI relevance + Official RTC' : 'AI relevance' });
   } catch (error) {
     if (error instanceof MediaGroundingError) return NextResponse.json({ error: error.message }, { status: 422 });
     const message = error instanceof Error ? error.message : 'Caption and title generation is unavailable. Check the AI provider configuration and quota, then try again.';

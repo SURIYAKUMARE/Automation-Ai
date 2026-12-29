@@ -146,6 +146,22 @@ export class YouTubeAdapter implements PlatformAdapter {
     privacyStatus: 'private' | 'unlisted' | 'public',
     contentType: string
   ) {
+    const safeTitle = (videoTitle || 'SocialSync AI Video').replace(/[<>]/g, '').trim().slice(0, 100) || 'SocialSync AI Video';
+    const safeDescription = (videoDescription || '').replace(/[<>]/g, '').trim().slice(0, 5000);
+    const cleanedTags: string[] = [];
+    let tagChars = 0;
+    const seenTags = new Set<string>();
+    for (const raw of (tags.length > 0 ? tags : ['RathinamTechnicalCampus', 'RTC', 'SocialSyncAI'])) {
+      const clean = String(raw || '').replace(/^#+/, '').replace(/[<>]/g, '').trim().slice(0, 30);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seenTags.has(key)) continue;
+      if (tagChars + clean.length + (cleanedTags.length ? 1 : 0) > 450) break;
+      seenTags.add(key);
+      cleanedTags.push(clean);
+      tagChars += clean.length + (cleanedTags.length > 1 ? 1 : 0);
+    }
+
     return fetch(
       'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
       {
@@ -155,13 +171,13 @@ export class YouTubeAdapter implements PlatformAdapter {
           'Content-Type': 'application/json; charset=UTF-8',
           'X-Upload-Content-Type': contentType,
         },
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(15_000),
         redirect: 'error',
         body: JSON.stringify({
           snippet: {
-            title: videoTitle,
-            description: videoDescription,
-            tags: tags.length > 0 ? tags : ['SocialSyncAI', 'Automation'],
+            title: safeTitle,
+            description: safeDescription,
+            tags: cleanedTags.length > 0 ? cleanedTags : ['RathinamTechnicalCampus', 'RTC'],
             categoryId: '28',
           },
           status: {
@@ -201,7 +217,7 @@ export class YouTubeAdapter implements PlatformAdapter {
       if (!await this.validateToken(accessToken, request.accountId)) {
         return { success: false, errorCode: 'RECONNECT', errorMessage: 'Reconnect the YouTube channel selected for this post.' };
       }
-      const videoTitle = (title || text.split('\n')[0] || 'SocialSync AI Video').substring(0, 100);
+      const videoTitle = (title || text.split('\n')[0] || 'SocialSync AI Video').replace(/[<>]/g, '').trim().slice(0, 100) || 'SocialSync AI Video';
       const videoDescription = text;
       const requestedPrivacy = request.youtubePrivacy || 'public';
 

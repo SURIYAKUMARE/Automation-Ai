@@ -7,8 +7,10 @@ export async function publishPlatform(req: NextRequest, platform: SocialPlatform
   if (!input || typeof input !== 'object' || input.mediaUrl || input.mediaBase64 || input.imageUrl || input.videoUrl) {
     return NextResponse.json({ error: 'Attach media by uploading it and providing mediaAssetId' }, { status: 400 });
   }
+  const forwardedHeaders = new Headers(req.headers);
+  forwardedHeaders.delete('content-length');
   const request = new NextRequest(req.url, {
-    method: 'POST', headers: req.headers,
+    method: 'POST', headers: forwardedHeaders,
     body: JSON.stringify({
       mediaAssetId: input.mediaAssetId, requestId: input.requestId, title: input.title,
       accountIds: input.accountIds ?? (input.accountId ? [input.accountId] : undefined),

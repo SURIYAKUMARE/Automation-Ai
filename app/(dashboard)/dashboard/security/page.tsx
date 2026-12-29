@@ -109,7 +109,7 @@ export default function SecuritySettingsPage() {
               <Trash2 className="h-3.5 w-3.5" />
               <span>{purging ? "Revoking & Purging..." : "Purge My Account & Disconnect Channels"}</span>
             </Button>
-            <Link href="/privacy" className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium">
+            <Link href="/privacy" className="text-xs text-primary hover:underline font-medium">
               Privacy Policy
             </Link>
             <Link href="/dashboard/profile" className="text-xs text-muted-foreground hover:text-foreground hover:underline">

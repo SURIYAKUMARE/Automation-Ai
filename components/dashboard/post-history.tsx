@@ -194,7 +194,7 @@ export default function PostHistory({
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
             <span>{headings[view]}</span>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-accent text-primary border border-primary/20">
               Live Audit Log
             </span>
           </h1>
@@ -211,7 +211,7 @@ export default function PostHistory({
             </a>
           </Button>
           <Link href="/dashboard/create-post">
-            <Button variant="stitch" size="sm" className="h-9 text-xs rounded-xl shadow-md shadow-indigo-500/20">
+            <Button variant="stitch" size="sm" className="h-9 text-xs rounded-xl shadow-md shadow-primary/15">
               Create Post
             </Button>
           </Link>
@@ -236,7 +236,7 @@ export default function PostHistory({
               aria-label="Platform"
               value={selectedPlatform}
               onChange={(e) => setSelectedPlatform(e.target.value)}
-              className="h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground focus:ring-1 focus:ring-indigo-500"
+              className="h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground focus:ring-1 focus:ring-primary"
             >
               <option value="all">All Channels</option>
               <option value="instagram">Instagram</option>
@@ -250,7 +250,7 @@ export default function PostHistory({
                 aria-label="Status"
                 value={selectedStatus}
                 onChange={(e) => setSelectedStatus(e.target.value)}
-                className="h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground focus:ring-1 focus:ring-indigo-500"
+                className="h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground focus:ring-1 focus:ring-primary"
               >
                 <option value="all">All Statuses</option>
                 <option value="published">Published</option>
@@ -308,7 +308,7 @@ export default function PostHistory({
                           setSelectedPlatform("all");
                           setSelectedStatus("all");
                         }}
-                        className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                        className="text-primary hover:underline font-medium"
                       >
                         Clear active filters ({posts.length} total posts)
                       </button>
@@ -327,7 +327,7 @@ export default function PostHistory({
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="truncate font-semibold">{post.title}</span>
                           {post.mediaCount && post.mediaCount > 1 && (
-                            <span className="shrink-0 rounded bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 text-[9px] font-mono text-indigo-600 dark:text-indigo-400">
+                            <span className="shrink-0 rounded bg-accent border border-primary/20 px-1.5 py-0.5 text-[9px] font-mono text-primary ">
                               {post.mediaCount} photos
                             </span>
                           )}
@@ -363,7 +363,7 @@ export default function PostHistory({
                                   target="_blank"
                                   rel="noreferrer"
                                   title="Open live post"
-                                  className="text-muted-foreground hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors p-0.5"
+                                  className="text-muted-foreground hover:text-primary transition-colors p-0.5"
                                 >
                                   <ExternalLink className="h-3 w-3" />
                                 </a>
@@ -386,13 +386,13 @@ export default function PostHistory({
                                 isPartial && "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
                                 isFailed && !isPartial && "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
                                 isDraft && "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20",
-                                !isPublished && !allPublished && !isPartial && !isFailed && !isDraft && "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20"
+                                !isPublished && !allPublished && !isPartial && !isFailed && !isDraft && "bg-accent text-primary border-primary/20"
                               )}
                             >
                               <span
                                 className={cn(
                                   "h-1.5 w-1.5 rounded-full shrink-0",
-                                  (isPublished || allPublished) ? "bg-emerald-500" : isPartial ? "bg-amber-500" : isFailed ? "bg-rose-500" : isDraft ? "bg-slate-500" : "bg-indigo-500"
+                                  (isPublished || allPublished) ? "bg-emerald-500" : isPartial ? "bg-amber-500" : isFailed ? "bg-rose-500" : isDraft ? "bg-slate-500" : "bg-accent"
                                 )}
                               />
                               {isPartial
@@ -408,7 +408,7 @@ export default function PostHistory({
                         <div className="flex items-center justify-end gap-1.5">
                           {isDraft && (
                             <Link
-                              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline mr-1"
+                              className="text-xs font-semibold text-primary hover:underline mr-1"
                               href={`/dashboard/create-post?draft=${post.id}`}
                             >
                               Edit draft
@@ -457,7 +457,7 @@ export default function PostHistory({
             <CardHeader className="border-b border-border/60 pb-3 flex flex-row items-center justify-between">
               <div>
                 <CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-indigo-500" />
+                  <FileText className="h-4 w-4 text-primary" />
                   Publishing Telemetry &amp; Diagnostics
                 </CardTitle>
                 <CardDescription className="font-mono text-[11px] text-muted-foreground pt-0.5 truncate max-w-xs">
@@ -504,7 +504,7 @@ export default function PostHistory({
                         href={t.externalPostUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 font-mono text-[11px]"
+                        className="text-primary hover:underline flex items-center gap-1 font-mono text-[11px]"
                       >
                         <span>View Live Post</span>
                         <ExternalLink className="h-3 w-3" />

@@ -308,7 +308,7 @@ export default function ConnectedAccountsPage() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <div className="h-7 w-7 rounded-full bg-gradient-to-tr from-indigo-500 to-violet-500 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                                <div className="h-7 w-7 rounded-full bg-primary text-primary-foreground font-bold text-xs flex items-center justify-center shrink-0">
                                   {account.account_name.slice(0, 1).toUpperCase()}
                                 </div>
                                 <div className="min-w-0">
@@ -414,12 +414,12 @@ export default function ConnectedAccountsPage() {
               </button>
             </div>
 
-            <div className="p-3 rounded-xl border border-indigo-500/20 bg-indigo-500/5 text-xs text-muted-foreground leading-relaxed space-y-1">
+            <div className="p-3 rounded-xl border border-primary/20 bg-accent/60 text-xs text-muted-foreground leading-relaxed space-y-1">
               {tokenModalProvider.id === "youtube" ? (
                 <>
                   <p className="font-medium text-foreground">Google OAuth Playground &amp; Access Token:</p>
                   <p>
-                    Paste either your raw access token (starting with <code className="text-indigo-600 dark:text-indigo-400 font-mono">ya29...</code>) or the full JSON response from Google OAuth 2.0 Playground. SocialSync automatically detects all your YouTube channels and refreshes active sessions.
+                    Paste either your raw access token (starting with <code className="text-primary font-mono">ya29...</code>) or the full JSON response from Google OAuth 2.0 Playground. SocialSync automatically detects all your YouTube channels and refreshes active sessions.
                   </p>
                 </>
               ) : tokenModalProvider.id === "instagram" ? (
@@ -454,7 +454,7 @@ export default function ConnectedAccountsPage() {
                   value={pageIdInput}
                   onChange={(e) => setPageIdInput(e.target.value)}
                   placeholder="Leave blank to auto-detect Pages"
-                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-primary"
                 />
               </div>
             )}
@@ -470,7 +470,7 @@ export default function ConnectedAccountsPage() {
                     ? 'Paste ya29... token or {"access_token": "ya29...", "refresh_token": "..."}'
                     : "Paste token starting with EAAP... or similar"
                 }
-                className="w-full rounded-xl border border-input bg-background p-3 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-indigo-500 leading-relaxed"
+                className="w-full rounded-xl border border-input bg-background p-3 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-primary leading-relaxed"
               />
             </div>
 

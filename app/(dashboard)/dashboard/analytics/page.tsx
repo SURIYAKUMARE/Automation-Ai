@@ -106,8 +106,8 @@ export default function AnalyticsPage() {
   const cards = [
     { title: "Published Posts", count: overview?.totalPosts, icon: CheckCircle2, color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20" },
     { title: "Delivery Failures", count: overview?.failedPosts, icon: CircleAlert, color: "text-rose-500 bg-rose-500/10 border-rose-500/20" },
-    { title: "Publication Success Rate", count: publishedRate, icon: TrendingUp, color: "text-indigo-500 bg-indigo-500/10 border-indigo-500/20" },
-    { title: "Queued / Scheduled", count: overview?.queuedPosts, icon: Calendar, color: "text-violet-500 bg-violet-500/10 border-violet-500/20" },
+    { title: "Publication Success Rate", count: publishedRate, icon: TrendingUp, color: "text-primary bg-accent border-primary/20" },
+    { title: "Queued / Scheduled", count: overview?.queuedPosts, icon: Calendar, color: "text-primary bg-accent border-primary/20" },
     { title: "Connected Channels", count: overview?.connectedPlatforms, icon: Share2, color: "text-blue-500 bg-blue-500/10 border-blue-500/20" },
   ];
 
@@ -118,7 +118,7 @@ export default function AnalyticsPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
             <span>Publishing Analytics &amp; Performance</span>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-accent text-primary border border-primary/20">
               Verified Metrics
             </span>
           </h1>
@@ -136,7 +136,7 @@ export default function AnalyticsPage() {
                 setOverview(undefined);
                 setDays(e.target.value);
               }}
-              className="h-8 rounded-xl border border-border bg-card px-2.5 text-xs text-foreground focus:ring-1 focus:ring-indigo-500"
+              className="h-8 rounded-xl border border-border bg-card px-2.5 text-xs text-foreground focus:ring-1 focus:ring-primary"
             >
               <option value="7">Last 7 days</option>
               <option value="30">Last 30 days</option>
@@ -304,7 +304,7 @@ export default function AnalyticsPage() {
                             {row.metrics[k]?.toLocaleString() ?? "—"}
                           </td>
                         ))}
-                        <td className="py-3 px-3 tabular-nums font-semibold text-indigo-600 dark:text-indigo-400 font-mono text-[11px]">
+                        <td className="py-3 px-3 tabular-nums font-semibold text-primary font-mono text-[11px]">
                           {engagement}
                         </td>
                         <td className="py-3 px-4 text-right text-muted-foreground font-mono text-[10px] whitespace-nowrap">
@@ -325,7 +325,7 @@ export default function AnalyticsPage() {
         <Card className="rounded-2xl border-border/70 bg-card shadow-xs overflow-hidden">
           <CardHeader className="pb-3 border-b border-border/50">
             <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-              <Users size={15} className="text-indigo-500" />
+              <Users size={15} className="text-primary" />
               <span>Channel Audience &amp; Followers</span>
             </CardTitle>
           </CardHeader>

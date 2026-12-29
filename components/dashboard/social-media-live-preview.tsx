@@ -306,7 +306,7 @@ export function SocialMediaLivePreview({
             <div className="flex items-center gap-3 text-foreground">
               <Heart className="h-4 w-4 hover:text-rose-500 cursor-pointer transition-colors" />
               <MessageSquare className="h-4 w-4 hover:text-blue-500 cursor-pointer transition-colors" />
-              <Send className="h-4 w-4 hover:text-indigo-500 cursor-pointer transition-colors" />
+              <Send className="h-4 w-4 hover:text-primary cursor-pointer transition-colors" />
             </div>
             <Bookmark className="h-4 w-4 text-foreground cursor-pointer" />
           </div>

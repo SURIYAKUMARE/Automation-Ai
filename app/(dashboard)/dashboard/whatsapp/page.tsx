@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ArrowUpRight, CircleAlert, Link2, LoaderCircle, MessageCircle, Plus, QrCode, Radio, RefreshCw, Send, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { RATHINAM_DEFAULT_AUTO_TAGS } from "@/lib/branding/rathinam";
 import type { OpenWaSession } from "@/lib/whatsapp/openwa";
 
 type Status = { configured: boolean; online: boolean; sessions: OpenWaSession[]; activeSession: OpenWaSession | null; error?: string };
@@ -64,8 +65,9 @@ export default function WhatsAppPage() {
     return () => { window.clearInterval(timer); controller.abort(); };
   }, [refresh, refreshLogs]);
 
+  const selectedStatus = selectedDevice?.status;
   useEffect(() => {
-    if (!path || selectedDevice?.status !== "qr_ready") return;
+    if (!path || !selectedStatus || !["qr_ready", "qr"].includes(selectedStatus)) return;
     const controller = new AbortController();
     const fetchQr = async () => {
       const data = await request<{ qrCode: string }>(path + "/qr", { signal: controller.signal }).catch(() => null);
@@ -74,7 +76,7 @@ export default function WhatsAppPage() {
     void fetchQr();
     const timer = window.setInterval(fetchQr, 4000);
     return () => { window.clearInterval(timer); controller.abort(); };
-  }, [path, selectedDevice?.status]);
+  }, [path, selectedStatus]);
 
   function chooseDevice(id: string) {
     setSelected(id);
@@ -140,9 +142,23 @@ export default function WhatsAppPage() {
         </div>
       </header>
 
-      {(status?.error || loadError) && <p role="status" className="flex items-center gap-3 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
-        <CircleAlert size={18} className="shrink-0" />{loadError ? "Could not check WhatsApp. Refresh to try again." : status?.error}
-      </p>}
+      {(status?.error || loadError) && (
+        <div role="status" className="saas-card flex flex-col gap-3 p-4 sm:p-5 text-sm">
+          <div className="flex items-start gap-3">
+            <CircleAlert size={18} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-1">
+              <p className="font-semibold text-foreground">
+                {loadError ? "Could not check WhatsApp. Refresh to try again." : status?.error}
+              </p>
+              {!loadError && status && !status.configured && (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  OpenWA runs in the cloud (never localhost). Deploy the included <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">compose.yaml</code> stack on a cloud VM with Docker, or host OpenWA behind an HTTPS origin and set <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">OPENWA_API_URL</code> and <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">OPENWA_API_KEY</code> on the server.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid items-start gap-5 xl:grid-cols-2">
         <section className="saas-card p-5 sm:p-7">
@@ -168,7 +184,7 @@ export default function WhatsAppPage() {
                 {selectedDevice.phone && " · +" + selectedDevice.phone.replace(/^\+/, "")}
               </p>
 
-              {selectedDevice.status === "qr_ready" && (
+              {(selectedDevice.status === "qr_ready" || selectedDevice.status === "qr") && (
                 <div className="space-y-4 rounded-xl bg-muted p-4">
                   <div className="flex items-center gap-2 text-sm font-semibold"><QrCode size={17} />Link this device</div>
                   {qr ? (
@@ -205,15 +221,29 @@ export default function WhatsAppPage() {
         <section className="saas-card p-5 sm:p-7">
           <div className="flex items-start gap-3">
             <div className="rounded-xl bg-accent p-2.5 text-accent-foreground"><Send size={19} /></div>
-            <div><h2 className="text-xl font-semibold tracking-tight">New message</h2><p className="mt-1 text-sm text-muted-foreground">Send a direct message using the selected device.</p></div>
+            <div><h2 className="text-xl font-semibold tracking-tight">New message</h2><p className="mt-1 text-sm text-muted-foreground">Send a direct message using the selected cloud device.</p></div>
           </div>
           <form className="mt-5 space-y-4" onSubmit={send}>
             <label className="block space-y-1.5 text-sm font-medium">Recipient
               <input type="tel" className={fields} placeholder="+91 98765 43210" value={recipient} onChange={(event) => setRecipient(event.target.value)} required />
             </label>
-            <label className="block space-y-1.5 text-sm font-medium">Message
-              <textarea className={cn(fields, "min-h-32 resize-y")} placeholder="Write a message" maxLength={4096} value={message} onChange={(event) => setMessage(event.target.value)} required />
-            </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="wa-message" className="text-sm font-medium">Message</label>
+                <button
+                  type="button"
+                  onClick={() => setMessage((current) => {
+                    const tags = RATHINAM_DEFAULT_AUTO_TAGS.join(" ");
+                    if (current.includes("#RathinamTechnicalCampus")) return current;
+                    return [current.trim(), tags].filter(Boolean).join("\n\n");
+                  })}
+                  className="text-xs font-semibold text-primary hover:underline"
+                >
+                  + Add RTC hashtags
+                </button>
+              </div>
+              <textarea id="wa-message" className={cn(fields, "min-h-32 resize-y")} placeholder="Write a message" maxLength={4096} value={message} onChange={(event) => setMessage(event.target.value)} required />
+            </div>
             <button className={primary} disabled={busy || selectedDevice?.status !== "ready" || !message.trim()}>Send message <ArrowUpRight size={17} /></button>
             {selectedDevice?.status !== "ready" && <p className="text-xs text-muted-foreground">Link a device to send messages.</p>}
           </form>

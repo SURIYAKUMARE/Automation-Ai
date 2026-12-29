@@ -5,6 +5,7 @@ import { PublishMediaItem, PublishResult } from '@/integrations/types';
 import { signMedia } from '@/lib/publishing/media';
 import { resolvePostMediaAssetIds } from '@/lib/publishing/campaign-media';
 import { ensureInstagramCompliantImageUrl, transcodeVideoToMp4WithFFmpeg } from '@/lib/publishing/media-normalization';
+import { captionLimits } from '@/lib/publishing/compatibility';
 import { SocialPlatform } from '@/types';
 import { instagramSubmission } from '@/lib/publishing/instagram-receipt';
 
@@ -211,6 +212,20 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
       return items;
     }
 
+    if (platform === 'linkedin') {
+      return Promise.all(maybeTranscoded.map(async (entry) => {
+        if (entry.mediaType === 'image' && entry.mimeType === 'image/webp') {
+          const convertedUrl = await ensureInstagramCompliantImageUrl(db, job.user_id, entry.asset, entry.url);
+          return {
+            url: convertedUrl,
+            type: 'image' as const,
+            mimeType: convertedUrl === entry.url ? entry.mimeType : 'image/jpeg',
+          };
+        }
+        return { url: entry.url, type: entry.mediaType, mimeType: entry.mimeType };
+      }));
+    }
+
     return maybeTranscoded.map((entry) => ({
       url: entry.url,
       type: entry.mediaType,
@@ -263,13 +278,21 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
                 const existingTags = new Set((variant.caption.match(/#[\p{L}\p{M}\p{N}_]+/gu) || []).map((t: string) => t.toLowerCase()));
                 const newTags = tags.map((tag) => (tag.startsWith('#') ? tag : '#' + tag))
                   .filter((tag) => !existingTags.has(tag.toLowerCase()));
-                const text = [variant.caption, newTags.join(' ')].filter(Boolean).join('\n\n');
+                const maxLen = captionLimits[platform];
+                const tagBlock = newTags.join(' ');
+                const roomForCaption = tagBlock ? Math.max(10, maxLen - tagBlock.length - 2) : maxLen;
+                const safeCaption = variant.caption.length > roomForCaption
+                  ? variant.caption.slice(0, Math.max(1, roomForCaption - 3)).trimEnd() + '...'
+                  : variant.caption;
+                const text = [safeCaption, tagBlock].filter(Boolean).join('\n\n').slice(0, maxLen);
                 const publishPayload = {
                   text,
                   title: variant.title || post.title,
                   youtubePrivacy: variant.youtube_privacy ?? undefined,
                   altText: variant.alt_text ?? undefined,
-                  tags: platform === 'youtube' && variant.keywords?.length ? variant.keywords : tags,
+                  tags: platform === 'youtube' && variant.keywords?.length
+                    ? Array.from(new Set([...variant.keywords, ...tags]))
+                    : tags,
                   mediaUrl: firstMediaUrl,
                   mediaType: firstItem?.type,
                   mediaMimeType: firstItem?.mimeType,

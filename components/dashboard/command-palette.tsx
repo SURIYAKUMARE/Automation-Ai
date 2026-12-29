@@ -315,15 +315,15 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => handleSelect(item)}
                   className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left transition-colors group ${
-                    isSelected ? "bg-indigo-500/10" : "hover:bg-muted/80"
+                    isSelected ? "bg-accent" : "hover:bg-muted/80"
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-8 w-8 rounded-lg bg-indigo-500/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                    <div className="h-8 w-8 rounded-lg bg-accent text-primary flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
                       <Icon className="h-4 w-4" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-foreground truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                      <p className="text-xs font-semibold text-foreground truncate group-hover:text-primary dark:group-hover:text-primary transition-colors">
                         {item.title}
                       </p>
                       <p className="text-[11px] text-muted-foreground truncate">
@@ -331,7 +331,7 @@ export function CommandPalette({ isOpen, onClose }: { isOpen: boolean; onClose: 
                       </p>
                     </div>
                   </div>
-                  <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/40 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 transition-all shrink-0" />
+                  <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/40 group-hover:text-primary dark:group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
               );
             })

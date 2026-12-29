@@ -29,7 +29,7 @@ export default function GlobalError({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button size="sm" onClick={() => reset()} className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs gap-1.5">
+          <Button size="sm" onClick={() => reset()} className="bg-primary hover:brightness-110 text-primary-foreground text-xs gap-1.5">
             <RotateCcw className="size-3.5" />
             <span>Try Again</span>
           </Button>

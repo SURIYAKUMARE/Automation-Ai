@@ -16,7 +16,7 @@ const badgeVariants = cva(
         outline: "text-foreground",
         // Stitch status variants
         stitch:
-          "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-medium",
+          "bg-accent text-accent-foreground border border-primary/15 font-medium",
         success:
           "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 font-medium",
         warning:

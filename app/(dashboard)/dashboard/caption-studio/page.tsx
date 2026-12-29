@@ -297,7 +297,7 @@ export default function AICaptionStudioPage() {
           </Button>
 
           <Link href="/dashboard/create-post">
-            <Button size="sm" className="gap-1.5 text-xs rounded-lg h-9 bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs">
+            <Button size="sm" className="gap-1.5 text-xs rounded-lg h-9 bg-primary hover:brightness-110 text-primary-foreground shadow-xs">
               <Send className="size-3.5" />
               <span>Open Composer</span>
             </Button>
@@ -338,7 +338,7 @@ export default function AICaptionStudioPage() {
         <Card className="rounded-xl border border-border bg-muted/20 p-4 shadow-xs animate-in fade-in space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-border">
             <div className="flex items-center gap-2">
-              <History className="size-4 text-indigo-600" />
+              <History className="size-4 text-primary" />
               <h2 className="text-xs font-semibold text-foreground">
                 Saved Snippets
               </h2>
@@ -375,7 +375,7 @@ export default function AICaptionStudioPage() {
                     <button
                       type="button"
                       onClick={() => copyToClipboard(`${item.title ? item.title + "\n\n" : ""}${item.caption}\n\n${item.hashtags}`, item.id)}
-                      className="text-indigo-600 dark:text-indigo-400 font-medium hover:underline inline-flex items-center gap-1"
+                      className="text-primary font-medium hover:underline inline-flex items-center gap-1"
                     >
                       <Copy className="size-3" />
                       <span>{copiedKey === item.id ? "Copied" : "Copy"}</span>
@@ -414,7 +414,7 @@ export default function AICaptionStudioPage() {
                 htmlFor="studio-file-upload"
                 className={cn(
                   "relative flex flex-col items-center justify-center rounded-lg border border-dashed p-4 text-center cursor-pointer transition-colors",
-                  previewUrl ? "border-indigo-600/60 bg-indigo-50/20 dark:bg-indigo-950/20" : "border-border hover:bg-muted/40"
+                  previewUrl ? "border-primary/50 bg-accent " : "border-border hover:bg-muted/40"
                 )}
               >
                 <input
@@ -440,7 +440,7 @@ export default function AICaptionStudioPage() {
                     ) : (
                       <img src={previewUrl} alt="Studio Preview" className="max-h-40 w-full rounded-md object-contain" />
                     )}
-                    <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium block">
+                    <span className="text-[11px] text-primary font-medium block">
                       {previewUrls.length > 1 ? `${previewUrls.length} Carousel Slides — Replace Assets` : "Replace Asset"}
                     </span>
                   </div>
@@ -473,7 +473,7 @@ export default function AICaptionStudioPage() {
                   <select
                     value={language}
                     onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
-                    className="w-full rounded-lg border border-input bg-background p-1.5 text-xs text-foreground focus:ring-1 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-input bg-background p-1.5 text-xs text-foreground focus:ring-1 focus:ring-primary"
                   >
                     <option value="English">English</option>
                     <option value="Tamil">Tamil (தமிழ்)</option>
@@ -486,7 +486,7 @@ export default function AICaptionStudioPage() {
                   <select
                     value={tone}
                     onChange={(e) => setTone(e.target.value as SupportedTone)}
-                    className="w-full rounded-lg border border-input bg-background p-1.5 text-xs text-foreground focus:ring-1 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-input bg-background p-1.5 text-xs text-foreground focus:ring-1 focus:ring-primary"
                   >
                     <option value="Professional">Professional</option>
                     <option value="Friendly">Friendly</option>
@@ -502,7 +502,7 @@ export default function AICaptionStudioPage() {
                 <Button
                   onClick={() => void handleGenerate()}
                   disabled={isGenerating}
-                  className="w-full gap-1.5 text-xs h-9 rounded-lg font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+                  className="w-full gap-1.5 text-xs h-9 rounded-lg font-semibold bg-primary hover:brightness-110 text-primary-foreground shadow-xs"
                 >
                   <Sparkles className={cn("size-3.5", isGenerating && "animate-spin")} />
                   <span>{isGenerating ? "Generating..." : "Generate Captions"}</span>
@@ -542,7 +542,7 @@ export default function AICaptionStudioPage() {
                       >
                         <div className="flex items-center justify-between gap-1 font-semibold text-foreground">
                           <span className="truncate">{idea.title}</span>
-                          <span className="uppercase text-[9px] text-indigo-600 dark:text-indigo-400 shrink-0">{idea.suggestedPlatform}</span>
+                          <span className="uppercase text-[9px] text-primary shrink-0">{idea.suggestedPlatform}</span>
                         </div>
                         <p className="text-muted-foreground line-clamp-2">{idea.hook}</p>
                       </button>
@@ -630,7 +630,7 @@ export default function AICaptionStudioPage() {
                       className={cn(
                         "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors shrink-0",
                         isActive
-                          ? "bg-indigo-600 text-white font-semibold shadow-xs"
+                          ? "bg-primary text-primary-foreground font-semibold shadow-xs"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                       )}
                     >
@@ -704,14 +704,14 @@ export default function AICaptionStudioPage() {
                             <button
                               type="button"
                               onClick={() => applyRathinamHashtags(RATHINAM_CORE_HASHTAGS, true)}
-                              className="rounded-md border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 transition-colors"
+                              className="rounded-md border border-primary/25 bg-accent hover:bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-foreground transition-colors"
                             >
                               + Official RTC Tags
                             </button>
                             <button
                               type="button"
                               onClick={() => applyRathinamHashtags(ALL_RATHINAM_HASHTAGS, true)}
-                              className="rounded-md border border-indigo-600/40 bg-indigo-600 hover:bg-indigo-700 px-2 py-0.5 text-[10px] font-semibold text-white transition-colors"
+                              className="rounded-md border border-primary/40 bg-primary hover:brightness-110 px-2 py-0.5 text-[10px] font-semibold text-primary-foreground transition-all"
                             >
                               + All #RathinamTechnicalCampus
                             </button>
@@ -722,7 +722,7 @@ export default function AICaptionStudioPage() {
                             {variant.hashtags.map((h, i) => (
                               <span
                                 key={i}
-                                className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-2 py-0.5 rounded-md"
+                                className="text-[11px] font-mono text-primary bg-accent px-2 py-0.5 rounded-md"
                               >
                                 {h.startsWith("#") ? h : `#${h}`}
                               </span>
@@ -767,7 +767,7 @@ export default function AICaptionStudioPage() {
                           size="sm"
                           type="button"
                           onClick={handleUseInComposer}
-                          className="text-xs h-8 gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+                          className="text-xs h-8 gap-1.5 rounded-lg bg-primary hover:brightness-110 text-primary-foreground shadow-xs"
                         >
                           <span>Use in Composer</span>
                           <ExternalLink className="size-3.5" />

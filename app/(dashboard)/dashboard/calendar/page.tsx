@@ -161,7 +161,7 @@ export default function PublishingCalendarPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
             <span>Content Calendar</span>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-accent text-primary border border-primary/20">
               Interactive Schedule
             </span>
           </h1>
@@ -171,7 +171,7 @@ export default function PublishingCalendarPage() {
         </div>
 
         <Link href="/dashboard/create-post">
-          <Button variant="stitch" size="sm" className="gap-1.5 text-xs rounded-xl h-9 shadow-md shadow-indigo-500/20">
+          <Button variant="stitch" size="sm" className="gap-1.5 text-xs rounded-xl h-9 shadow-md shadow-primary/15">
             <Plus size={14} />
             <span>Schedule Post</span>
           </Button>
@@ -219,7 +219,7 @@ export default function PublishingCalendarPage() {
             aria-label="Filter calendar by platform"
             value={platform}
             onChange={(e) => setPlatform(e.target.value)}
-            className="h-8 rounded-xl border border-border bg-background px-2.5 text-xs text-foreground focus:ring-1 focus:ring-indigo-500"
+            className="h-8 rounded-xl border border-border bg-background px-2.5 text-xs text-foreground focus:ring-1 focus:ring-primary"
           >
             <option value="">All Channels</option>
             <option value="instagram">Instagram</option>
@@ -294,9 +294,9 @@ export default function PublishingCalendarPage() {
                   className={cn(
                     "min-h-24 sm:min-h-28 p-1.5 rounded-xl border transition-all flex flex-col justify-between group",
                     isSelected
-                      ? "border-indigo-500 bg-indigo-500/5 shadow-xs"
+                      ? "border-primary/20 bg-accent/60 shadow-xs"
                       : isToday
-                      ? "border-indigo-500/40 bg-indigo-50/30 dark:bg-indigo-950/20"
+                      ? "border-primary/40 bg-accent "
                       : "border-border/60 hover:bg-muted/30"
                   )}
                 >
@@ -307,9 +307,9 @@ export default function PublishingCalendarPage() {
                       className={cn(
                         "h-6 w-6 rounded-lg text-xs font-semibold flex items-center justify-center transition-colors",
                         isToday
-                          ? "bg-indigo-600 text-white"
+                          ? "bg-primary text-primary-foreground"
                           : isSelected
-                          ? "bg-indigo-500/20 text-indigo-600 dark:text-indigo-400"
+                          ? "bg-accent text-primary "
                           : "text-foreground hover:bg-muted"
                       )}
                     >
@@ -339,7 +339,7 @@ export default function PublishingCalendarPage() {
                           setEdit(post);
                           setTime(format(new Date(post.scheduled_for), "yyyy-MM-dd'T'HH:mm"));
                         }}
-                        className="w-full p-1 text-left rounded-lg border border-indigo-500/20 bg-indigo-500/10 hover:bg-indigo-500/20 text-foreground cursor-grab active:cursor-grabbing text-[10px] font-medium transition-colors flex items-center gap-1"
+                        className="w-full p-1 text-left rounded-lg border border-primary/20 bg-accent hover:bg-accent text-foreground cursor-grab active:cursor-grabbing text-[10px] font-medium transition-colors flex items-center gap-1"
                       >
                         <span aria-hidden="true" className="flex -space-x-1 shrink-0">
                           {post.target_platforms.map((p) => (
@@ -458,7 +458,7 @@ export default function PublishingCalendarPage() {
                             ),
                           })
                         }
-                        className="w-full rounded-lg border border-input bg-background p-2 text-xs leading-relaxed focus:ring-1 focus:ring-indigo-500"
+                        className="w-full rounded-lg border border-input bg-background p-2 text-xs leading-relaxed focus:ring-1 focus:ring-primary"
                       />
                     </div>
                   ))}

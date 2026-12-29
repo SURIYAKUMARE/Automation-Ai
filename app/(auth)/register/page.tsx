@@ -72,11 +72,11 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-muted/20 px-4 py-12 selection:bg-indigo-500/20 font-sans">
+    <div className="min-h-screen flex items-center justify-center bg-muted/20 px-4 py-12 selection:bg-primary/20 font-sans">
       <Card className="w-full max-w-sm border border-border shadow-sm bg-card rounded-xl">
         <CardHeader className="space-y-2 text-center pt-7 pb-4">
           <Link href="/" className="inline-flex items-center justify-center gap-2 mx-auto">
-            <div className="h-9 w-9 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-xs">
+            <div className="h-9 w-9 rounded-xl bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
               <Layers className="h-5 w-5" />
             </div>
           </Link>
@@ -209,7 +209,7 @@ export default function RegisterPage() {
             <Button
               type="submit"
               disabled={isLoading}
-              className="w-full h-9 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs gap-1.5 mt-2"
+              className="w-full h-9 text-xs font-semibold rounded-lg bg-primary hover:brightness-110 text-primary-foreground shadow-xs gap-1.5 mt-2"
             >
               <span>{isLoading ? "Creating account..." : "Create Account"}</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -220,7 +220,7 @@ export default function RegisterPage() {
         <CardFooter className="pt-0 pb-6 px-6 text-center justify-center border-t border-border/60">
           <p className="text-xs text-muted-foreground mt-4">
             Already have an account?{" "}
-            <Link href="/login" className="font-semibold text-indigo-600 hover:text-indigo-500 hover:underline">
+            <Link href="/login" className="font-semibold text-primary hover:text-primary hover:underline">
               Sign in
             </Link>
           </p>

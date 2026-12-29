@@ -157,11 +157,11 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-muted/20 px-4 py-12 selection:bg-indigo-500/20 font-sans">
+    <div className="min-h-screen flex items-center justify-center bg-muted/20 px-4 py-12 selection:bg-primary/20 font-sans">
       <Card className="w-full max-w-sm border border-border bg-card shadow-sm rounded-xl overflow-hidden">
         <CardHeader className="space-y-2 text-center pt-8 pb-4">
           <Link href="/" className="inline-flex items-center justify-center gap-2 mx-auto">
-            <div className="size-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-xs">
+            <div className="size-8 rounded-xl bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
               <Layers size={16} />
             </div>
           </Link>
@@ -185,7 +185,7 @@ export default function LoginPage() {
 
           {recoveryToken ? (
             <form onSubmit={handleCompleteRecovery} className="space-y-3.5">
-              <div className="p-3 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-xs text-foreground">
+              <div className="p-3 rounded-lg border border-primary/25 bg-accent text-xs text-foreground">
                 Recovery session verified. Choose a new password for your account.
               </div>
               <div className="space-y-1">
@@ -227,7 +227,7 @@ export default function LoginPage() {
                 <Button
                   type="submit"
                   disabled={isLoading}
-                  className="flex-1 h-9 font-semibold text-xs rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+                  className="flex-1 h-9 font-semibold text-xs rounded-lg bg-primary hover:brightness-110 text-primary-foreground shadow-xs"
                 >
                   {isLoading ? "Updating..." : "Update Password"}
                 </Button>
@@ -292,7 +292,7 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowForgotPassword(!showForgotPassword)}
-                  className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline"
+                  className="text-[11px] text-primary hover:underline"
                 >
                   Forgot password?
                 </button>
@@ -345,7 +345,7 @@ export default function LoginPage() {
             <Button
               type="submit"
               disabled={isLoading}
-              className="w-full h-9 font-semibold text-xs rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs gap-1.5 mt-1"
+              className="w-full h-9 font-semibold text-xs rounded-lg bg-primary hover:brightness-110 text-primary-foreground shadow-xs gap-1.5 mt-1"
             >
               <span>{isLoading ? "Signing in..." : "Sign in"}</span>
               <ArrowRight className="size-3.5" />
@@ -357,7 +357,7 @@ export default function LoginPage() {
 
         <CardFooter className="border-t border-border py-3 px-6 flex items-center justify-center text-xs text-muted-foreground bg-muted/20">
           <span>Don&apos;t have an account?</span>
-          <Link href="/register" className="ml-1 text-indigo-600 dark:text-indigo-400 font-medium hover:underline">
+          <Link href="/register" className="ml-1 text-primary font-medium hover:underline">
             Sign up
           </Link>
         </CardFooter>

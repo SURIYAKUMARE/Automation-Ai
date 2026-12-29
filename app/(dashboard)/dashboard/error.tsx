@@ -28,7 +28,7 @@ export default function DashboardError({
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-        <Button size="sm" onClick={() => reset()} className="text-xs gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white">
+        <Button size="sm" onClick={() => reset()} className="text-xs gap-1.5 bg-primary hover:brightness-110 text-primary-foreground">
           <RotateCcw className="size-3.5" />
           <span>Reload Section</span>
         </Button>
