@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Film, ImageIcon, Layers, Upload } from "lucide-react";
+import { Film, ImageIcon, Layers, MessageCircle, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -122,12 +122,18 @@ export default function MediaLibrary() {
       </div>
       <div className="flex flex-wrap items-center gap-3">
         {selectedIds.length > 0 && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               href={"/dashboard/create-post?media=" + selectedIds.join(",")}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
             >
               <Layers size={14} /> Create Carousel Post ({selectedIds.length})
+            </Link>
+            <Link
+              href={"/dashboard/whatsapp?media=" + selectedIds.join(",")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted"
+            >
+              <MessageCircle size={14} className="text-emerald-600 dark:text-emerald-400" /> Send on WhatsApp ({selectedIds.length})
             </Link>
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>Clear</Button>
           </div>
@@ -190,6 +196,7 @@ export default function MediaLibrary() {
               {asset.collection_name && <p className="truncate text-xs text-muted-foreground">{asset.collection_name}</p>}</div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               <Link className="font-semibold underline underline-offset-2" href={"/dashboard/create-post?media=" + asset.id}>Use in post</Link>
+              <Link className="font-semibold text-emerald-700 hover:underline dark:text-emerald-400" href={"/dashboard/whatsapp?media=" + asset.id}>WhatsApp</Link>
               <button type="button" className="hover:underline" onClick={() => setEditing(editing === asset.id ? "" : asset.id)}>Collection</button>
               <button type="button" className="text-muted-foreground hover:text-destructive" disabled={Boolean(busy)} onClick={() => void update(asset)}>Delete</button>
             </div>
