@@ -151,7 +151,7 @@ export async function getOpenWaSessionQR(owner: string, id: string) {
 
 export async function requestOpenWaPairingCode(owner: string, id: string, phoneNumber: string) {
   const device = await ownedDevice(owner, id);
-  if (device.status !== "qr_ready") throw new OpenWaError("Wait for the device to be ready to link.", 409);
+  if (device.status !== "qr_ready" && device.status !== "qr") throw new OpenWaError("Wait for the device to be ready to link.", 409);
   const { pairingCode } = await gateway<{ pairingCode: string }>("/" + encodeURIComponent(id) + "/pairing-code", "POST", { phoneNumber });
   return { pairingCode };
 }

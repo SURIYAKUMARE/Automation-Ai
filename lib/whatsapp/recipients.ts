@@ -62,7 +62,7 @@ export function normalizeWhatsAppRecipient(raw: string, defaultCountryCode?: str
   if (!hadExplicitPlus && cc) {
     if (digits.startsWith("0") && digits.length >= 9 && digits.length <= 12) {
       digits = cc + digits.slice(1);
-    } else if (digits.length === 10 && !digits.startsWith(cc)) {
+    } else if (digits.length === 10) {
       digits = cc + digits;
     }
   }
