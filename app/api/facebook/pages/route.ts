@@ -2,59 +2,63 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { decryptToken } from '@/lib/security/encryption';
 import { getSessionUser } from '@/lib/auth/session';
+import { canPublishToMetaPage } from '@/integrations/meta-pages';
 
 export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser(req);
     if (!user) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
-    const userId = user.id;
 
     const supabase = createAdminClient();
-    const { data: account } = await supabase
+    const { data: accounts, error } = await supabase
       .from('social_accounts')
-      .select('*')
-      .eq('user_id', userId)
+      .select('id,external_account_id,account_name,encrypted_access_token,status,created_at')
+      .eq('user_id', user.id)
       .eq('platform', 'facebook')
       .eq('status', 'active')
-      .maybeSingle();
+      .order('created_at', { ascending: false });
 
-    if (!account) {
-      return NextResponse.json({
-        connected: false,
-        pages: [],
-      });
+    if (error) {
+      return NextResponse.json({ error: 'Could not load Facebook Pages' }, { status: 503 });
     }
 
+    if (!accounts?.length) {
+      return NextResponse.json({ connected: false, pages: [] });
+    }
+
+    const version = process.env.META_GRAPH_VERSION || 'v23.0';
+    const primary = accounts[0];
     try {
-      const accessToken = decryptToken(account.encrypted_access_token);
+      const accessToken = decryptToken(primary.encrypted_access_token);
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,category,access_token,tasks&access_token=${accessToken}`
+        `https://graph.facebook.com/${version}/me/accounts?fields=id,name,category,tasks&limit=100`,
+        { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(10_000) }
       );
 
       if (res.ok) {
         const data = await res.json();
-        const pages = (data.data || []).map((p: any) => ({
-          id: p.id,
-          name: p.name,
-          category: p.category,
-          canManagePosts: Array.isArray(p.tasks) && p.tasks.includes('MANAGE'),
-        }));
-        return NextResponse.json({ connected: true, pages });
+        if (Array.isArray(data.data) && data.data.length > 0) {
+          const pages = data.data.map((p: { id: string; name: string; category?: string; tasks?: string[] }) => ({
+            id: p.id,
+            name: p.name,
+            category: p.category ?? null,
+            canManagePosts: canPublishToMetaPage(p),
+          }));
+          return NextResponse.json({ connected: true, pages });
+        }
       }
     } catch {
-      // Fallback
+      // Fall back to connected Page records stored in the workspace
     }
 
     return NextResponse.json({
       connected: true,
-      pages: [
-        {
-          id: account.external_account_id,
-          name: account.account_name,
-          category: 'Software & Technology',
-          canManagePosts: true,
-        },
-      ],
+      pages: accounts.map((acc) => ({
+        id: acc.external_account_id,
+        name: acc.account_name,
+        category: null,
+        canManagePosts: true,
+      })),
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

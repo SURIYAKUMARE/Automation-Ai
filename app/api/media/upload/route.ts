@@ -55,12 +55,15 @@ export async function POST(req: NextRequest) {
     const path = user.id + '/' + randomUUID() + '.' + mediaExtensions[fileType];
     const thumbnailPath = path + '.thumb.jpg';
     const store = db.storage.from('media-assets');
-    const { error: uploadError } = await store.upload(path, bytes, { contentType: fileType });
-    if (uploadError) return NextResponse.json({ error: 'Could not store the uploaded file' }, { status: 502 });
-    let hasThumbnail = false;
-    if (media.thumbnail && Buffer.isBuffer(media.thumbnail) && media.thumbnail.length > 0) {
-      const thumbUpload = await store.upload(thumbnailPath, media.thumbnail, { contentType: 'image/jpeg' });
-      hasThumbnail = !thumbUpload.error;
+    const hasThumbCandidate = Boolean(media.thumbnail && Buffer.isBuffer(media.thumbnail) && media.thumbnail.length > 0);
+    const [mainUpload, thumbUpload] = await Promise.all([
+      store.upload(path, bytes, { contentType: fileType }),
+      hasThumbCandidate ? store.upload(thumbnailPath, media.thumbnail!, { contentType: 'image/jpeg' }) : Promise.resolve(null),
+    ]);
+    const hasThumbnail = Boolean(thumbUpload && !thumbUpload.error);
+    if (mainUpload.error) {
+      if (hasThumbnail) await store.remove([thumbnailPath]);
+      return NextResponse.json({ error: 'Could not store the uploaded file' }, { status: 502 });
     }
     const { data: asset, error } = await db.from('media_assets').insert({
       user_id: user.id, file_name: file.name.slice(0, 255), file_path: path, file_size: file.size,

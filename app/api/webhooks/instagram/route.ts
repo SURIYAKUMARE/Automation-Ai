@@ -83,6 +83,8 @@ export async function POST(req: NextRequest) {
 
     const appSecret =
       process.env.META_APP_SECRET ||
+      process.env.INSTAGRAM_META_APP_SECRET ||
+      process.env.INSTAGRAM_APP_SECRET ||
       process.env.INSTAGRAM_CLIENT_SECRET;
 
     if (!appSecret) {

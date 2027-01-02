@@ -311,7 +311,7 @@ export class LinkedInAdapter implements PlatformAdapter {
       });
       if (!finalized.ok) return failure('LINKEDIN_VIDEO_FINALIZE_' + finalized.status, 'LinkedIn could not finalize video upload.');
 
-      const videoDelays = [1200, 2500, 4000, 5000, 6000, 6000, 6000, 6000];
+      const videoDelays = [0, 600, 1200, 2000, 3000, 4000, 5000, 5000];
       for (let attempt = 0; attempt < videoDelays.length; attempt++) {
         if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, videoDelays[attempt]));
         const response = await fetch(base + '/' + encodeURIComponent(data.video), { headers, signal });
@@ -366,12 +366,10 @@ export class LinkedInAdapter implements PlatformAdapter {
         }
         const buffers = downloaded as { buffer: Buffer; mimeType: string }[];
 
-        const restUrns: string[] = [];
-        for (const item of buffers) {
-          const urn = await this.uploadRestImage(item.buffer, item.mimeType, authorUrn, accessToken, versionCandidates);
-          if (urn) restUrns.push(urn);
-          else break;
-        }
+        const restResults = await Promise.all(
+          buffers.map((item) => this.uploadRestImage(item.buffer, item.mimeType, authorUrn, accessToken, versionCandidates))
+        );
+        const restUrns = restResults.filter((urn): urn is string => Boolean(urn));
 
         if (restUrns.length === buffers.length) {
           for (const v of versionCandidates) {
@@ -421,11 +419,10 @@ export class LinkedInAdapter implements PlatformAdapter {
         }
 
         // Fallback to legacy UGC multi-media
-        const assetUrns: string[] = [];
-        for (const item of buffers) {
-          const urn = await this.uploadUgcAsset(item.buffer, item.mimeType, false, authorUrn, accessToken);
-          if (urn) assetUrns.push(urn);
-        }
+        const assetResults = await Promise.all(
+          buffers.map((item) => this.uploadUgcAsset(item.buffer, item.mimeType, false, authorUrn, accessToken))
+        );
+        const assetUrns = assetResults.filter((urn): urn is string => Boolean(urn));
 
         if (assetUrns.length !== buffers.length) {
           return {

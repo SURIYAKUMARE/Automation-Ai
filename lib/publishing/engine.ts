@@ -141,8 +141,48 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
   }))).filter((entry): entry is ResolvedMediaEntry => Boolean(entry));
 
   const primaryMedia = baseResolvedMedia[0];
-  let instagramMediaItemsCache: PublishMediaItem[] | null = null;
-  let transcodedVideoCache: ResolvedMediaEntry | null | undefined;
+  const transcodedVideoPromises = new Map<string, Promise<ResolvedMediaEntry | null>>();
+  const compliantImageUrlPromises = new Map<string, Promise<string>>();
+
+  function getTranscodedVideo(entry: ResolvedMediaEntry): Promise<ResolvedMediaEntry | null> {
+    const existing = transcodedVideoPromises.get(entry.asset.id);
+    if (existing) return existing;
+    const task = (async (): Promise<ResolvedMediaEntry | null> => {
+      try {
+        const downloaded = await db.storage.from('media-assets').download(entry.asset.file_path);
+        if (downloaded.error || !downloaded.data) return null;
+        const bytes = Buffer.from(await downloaded.data.arrayBuffer());
+        const converted = await transcodeVideoToMp4WithFFmpeg(bytes);
+        if (!converted) return null;
+        const mp4Path = `${job.user_id}/mp4-${entry.asset.id}.mp4`;
+        const uploaded = await db.storage.from('media-assets').upload(mp4Path, converted.videoBuffer, {
+          contentType: 'video/mp4',
+          upsert: true,
+        });
+        if (uploaded.error) return null;
+        const signedMp4 = await signMedia(mp4Path, job.user_id, 86400).catch(() => undefined);
+        if (!signedMp4) return null;
+        return {
+          asset: entry.asset,
+          url: signedMp4,
+          mediaType: 'video',
+          mimeType: 'video/mp4',
+        };
+      } catch {
+        return null;
+      }
+    })();
+    transcodedVideoPromises.set(entry.asset.id, task);
+    return task;
+  }
+
+  function getCompliantImageUrl(entry: ResolvedMediaEntry): Promise<string> {
+    const existing = compliantImageUrlPromises.get(entry.asset.id);
+    if (existing) return existing;
+    const task = ensureInstagramCompliantImageUrl(db, job.user_id, entry.asset, entry.url);
+    compliantImageUrlPromises.set(entry.asset.id, task);
+    return task;
+  }
 
   async function resolveMediaForPlatform(platform: SocialPlatform): Promise<PublishMediaItem[]> {
     if (baseResolvedMedia.length === 0) return [];
@@ -154,68 +194,27 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
         (platform === 'linkedin' && entry.mimeType === 'video/quicktime')
       );
       if (!needsMp4Transcode) return entry;
-      if (transcodedVideoCache !== undefined) return transcodedVideoCache || entry;
-
-      try {
-        const downloaded = await db.storage.from('media-assets').download(entry.asset.file_path);
-        if (downloaded.error || !downloaded.data) {
-          transcodedVideoCache = null;
-          return entry;
-        }
-        const bytes = Buffer.from(await downloaded.data.arrayBuffer());
-        const converted = await transcodeVideoToMp4WithFFmpeg(bytes);
-        if (!converted) {
-          transcodedVideoCache = null;
-          return entry;
-        }
-        const mp4Path = `${job.user_id}/mp4-${entry.asset.id}.mp4`;
-        const uploaded = await db.storage.from('media-assets').upload(mp4Path, converted.videoBuffer, {
-          contentType: 'video/mp4',
-          upsert: true,
-        });
-        if (uploaded.error) {
-          transcodedVideoCache = null;
-          return entry;
-        }
-        const signedMp4 = await signMedia(mp4Path, job.user_id, 86400).catch(() => undefined);
-        if (!signedMp4) {
-          transcodedVideoCache = null;
-          return entry;
-        }
-        transcodedVideoCache = {
-          asset: entry.asset,
-          url: signedMp4,
-          mediaType: 'video',
-          mimeType: 'video/mp4',
-        };
-        return transcodedVideoCache;
-      } catch {
-        transcodedVideoCache = null;
-        return entry;
-      }
+      return (await getTranscodedVideo(entry)) || entry;
     }));
 
     if (platform === 'instagram') {
-      if (instagramMediaItemsCache) return instagramMediaItemsCache;
-      const items: PublishMediaItem[] = await Promise.all(maybeTranscoded.map(async (entry) => {
+      return Promise.all(maybeTranscoded.map(async (entry) => {
         if (entry.mediaType !== 'image') {
           return { url: entry.url, type: entry.mediaType, mimeType: entry.mimeType };
         }
-        const compliantUrl = await ensureInstagramCompliantImageUrl(db, job.user_id, entry.asset, entry.url);
+        const compliantUrl = await getCompliantImageUrl(entry);
         return {
           url: compliantUrl,
           type: 'image' as const,
           mimeType: compliantUrl === entry.url ? entry.mimeType : 'image/jpeg',
         };
       }));
-      instagramMediaItemsCache = items;
-      return items;
     }
 
     if (platform === 'linkedin') {
       return Promise.all(maybeTranscoded.map(async (entry) => {
         if (entry.mediaType === 'image' && entry.mimeType === 'image/webp') {
-          const convertedUrl = await ensureInstagramCompliantImageUrl(db, job.user_id, entry.asset, entry.url);
+          const convertedUrl = await getCompliantImageUrl(entry);
           return {
             url: convertedUrl,
             type: 'image' as const,
@@ -255,7 +254,10 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
           if (!account || account.user_id !== job.user_id || account.status !== 'active' || account.platform !== platform) {
             result = { success: false, errorCode: 'RECONNECT', errorMessage: 'Reconnect the destination account before retrying.' };
           } else {
-            const platformMediaItems = await resolveMediaForPlatform(platform);
+            const [platformMediaItems, token] = await Promise.all([
+              resolveMediaForPlatform(platform),
+              getAccountAccessToken(db, account).catch(() => null),
+            ]);
             const firstItem = platformMediaItems[0];
             const firstMediaUrl = firstItem?.url;
             const hasVideo = firstItem?.type === 'video' || firstItem?.mimeType?.startsWith('video/');
@@ -270,7 +272,6 @@ export async function executePostPublishing(db: Database, job: ClaimedJob) {
                   : 'The required uploaded media is missing or unavailable.',
               };
             } else {
-              const token = await getAccountAccessToken(db, account).catch(() => null);
               if (!token) {
                 result = { success: false, errorCode: 'RECONNECT', errorMessage: 'The connection expired. Reconnect the account and retry.' };
               } else {

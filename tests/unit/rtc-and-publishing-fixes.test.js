@@ -166,3 +166,103 @@ test('OpenWA pairing code supports qr status on hosted HTTPS gateways', async (t
   const res = await requestOpenWaPairingCode(owner, 'dev-1', '919876543210');
   assert.equal(res.pairingCode, '1234-5678');
 });
+
+test('Instagram webhook accepts INSTAGRAM_META_APP_SECRET and Facebook comments validates postId', async (t) => {
+  const { NextRequest } = require('next/server');
+  const crypto = require('node:crypto');
+  const igWebhook = loadTs('app/api/webhooks/instagram/route.ts');
+  const fbComments = loadTs('app/api/facebook/comments/route.ts');
+
+  const prevMeta = process.env.META_APP_SECRET;
+  const prevIgMeta = process.env.INSTAGRAM_META_APP_SECRET;
+  delete process.env.META_APP_SECRET;
+  process.env.INSTAGRAM_META_APP_SECRET = 'ig-meta-secret-fixture';
+  t.after(() => {
+    if (prevMeta === undefined) delete process.env.META_APP_SECRET;
+    else process.env.META_APP_SECRET = prevMeta;
+    if (prevIgMeta === undefined) delete process.env.INSTAGRAM_META_APP_SECRET;
+    else process.env.INSTAGRAM_META_APP_SECRET = prevIgMeta;
+  });
+
+  const payload = JSON.stringify({ object: 'instagram', entry: [] });
+  const sig = 'sha256=' + crypto.createHmac('sha256', 'ig-meta-secret-fixture').update(payload, 'utf8').digest('hex');
+  const hookRes = await igWebhook.POST(
+    new NextRequest('https://app.example/api/webhooks/instagram', {
+      method: 'POST',
+      headers: { 'x-hub-signature-256': sig },
+      body: payload,
+    })
+  );
+  assert.equal(hookRes.status, 200);
+
+  const badCommentRes = await fbComments.GET(
+    new NextRequest('https://app.example/api/facebook/comments?postId=../../me/accounts')
+  );
+  assert.equal(badCommentRes.status, 400);
+});
+
+test('Instagram carousel and Facebook album upload multiple photos concurrently while preserving order', async (t) => {
+  const { InstagramAdapter } = loadTs('integrations/instagram/instagram.adapter.ts');
+  let igActive = 0;
+  let igPeak = 0;
+  let igChildrenParam = '';
+  let fbActive = 0;
+  let fbPeak = 0;
+  let fbAttached = [];
+
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const u = new URL(url);
+    const body = typeof options?.body === 'string' ? new URLSearchParams(options.body) : null;
+    if (u.hostname === 'graph.facebook.com' && u.pathname.endsWith('/ig-1/media')) {
+      if (body?.get('is_carousel_item') === 'true') {
+        const imgUrl = body.get('image_url') || '';
+        const idx = imgUrl.match(/slide-(\d)/)?.[1] || '0';
+        igActive++;
+        igPeak = Math.max(igPeak, igActive);
+        await new Promise((r) => setTimeout(r, idx === '0' ? 40 : 10));
+        igActive--;
+        return Response.json({ id: `child-${idx}` });
+      }
+      igChildrenParam = body?.get('children') || '';
+      return Response.json({ id: 'carousel-parent' });
+    }
+    if (u.hostname === 'graph.facebook.com' && u.pathname.endsWith('/ig-1/media_publish')) {
+      return Response.json({ id: '178900001' });
+    }
+    if (u.hostname === 'graph.facebook.com' && /\/(child-\d|carousel-parent|178900001)$/.test(u.pathname)) {
+      return Response.json({ status_code: 'FINISHED', permalink: 'https://www.instagram.com/p/carousel1/' });
+    }
+    if (u.hostname === 'graph.facebook.com' && u.pathname.endsWith('/fb-1/photos')) {
+      const imgUrl = body?.get('url') || '';
+      const idx = imgUrl.match(/slide-(\d)/)?.[1] || '0';
+      fbActive++;
+      fbPeak = Math.max(fbPeak, fbActive);
+      await new Promise((r) => setTimeout(r, idx === '0' ? 40 : 10));
+      fbActive--;
+      return Response.json({ id: `fb-photo-${idx}` });
+    }
+    if (u.hostname === 'graph.facebook.com' && u.pathname.endsWith('/fb-1/feed')) {
+      fbAttached = [];
+      for (let i = 0; body?.has(`attached_media[${i}]`); i++) {
+        fbAttached.push(JSON.parse(body.get(`attached_media[${i}]`)));
+      }
+      return Response.json({ id: 'fb-1_999' });
+    }
+    assert.fail('Unexpected fetch: ' + url);
+  });
+
+  const mediaItems = [0, 1, 2].map((i) => ({ url: `https://cdn.example/slide-${i}.jpg`, type: 'image' }));
+  const [igRes, fbRes] = await Promise.all([
+    new InstagramAdapter().publish({ accessToken: 'ig-tok', accountId: 'ig-1', text: 'Carousel', mediaItems }),
+    new FacebookAdapter().publish({ accessToken: 'fb-tok', accountId: 'fb-1', text: 'Album', mediaItems }),
+  ]);
+
+  assert.equal(igRes.success, true);
+  assert.ok(igPeak >= 2, `Expected concurrent IG child uploads, peak was ${igPeak}`);
+  assert.equal(igChildrenParam, 'child-0,child-1,child-2');
+
+  assert.equal(fbRes.success, true);
+  assert.ok(fbPeak >= 2, `Expected concurrent FB photo uploads, peak was ${fbPeak}`);
+  assert.deepEqual(fbAttached.map((m) => m.media_fbid), ['fb-photo-0', 'fb-photo-1', 'fb-photo-2']);
+});
+

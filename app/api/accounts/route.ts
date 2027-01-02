@@ -105,7 +105,7 @@ export async function POST(req: NextRequest) {
         instagram_business_account?: Profile;
       };
 
-      const response = await fetch(graph + '/me/accounts?fields=' + fields, { headers });
+      const response = await fetch(graph + '/me/accounts?fields=' + fields + '&limit=100', { headers, signal: AbortSignal.timeout(12_000) });
       const result = response.ok ? await response.json() : {};
       const pages: Page[] = Array.isArray(result.data) ? result.data : [];
 
@@ -160,7 +160,7 @@ export async function POST(req: NextRequest) {
             accountHandle: uname.startsWith('@') ? uname : '@' + uname,
             avatarUrl: ig.profile_picture_url || null,
             grantedScopes: ['instagram_content_publish', 'instagram_basic'],
-            accessToken,
+            accessToken: page.access_token || accessToken,
             metadata: { pageId: page.id, apiHost: 'graph.facebook.com' },
           });
         }

@@ -259,11 +259,12 @@ export class InstagramAdapter implements PlatformAdapter {
     isVideo: boolean
   ): Promise<{ ready: true } | { ready: false; result: PublishResult }> {
     const deadline = Date.now() + (isVideo ? 34_000 : 6_000);
-    let delay = isVideo ? 1200 : 400;
+    let delay = isVideo ? 500 : 200;
+    const maxDelay = isVideo ? 1200 : 600;
 
     while (Date.now() + delay < deadline) {
       await new Promise((resolve) => setTimeout(resolve, delay));
-      delay = Math.min(delay * 2, 3500);
+      delay = Math.min(Math.round(delay * 1.5), maxDelay);
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       const statusRes = await fetch(
@@ -346,9 +347,8 @@ export class InstagramAdapter implements PlatformAdapter {
       let creationId: string;
 
       if (items.length > 1) {
-        // Multi-image Carousel flow (2-10 images)
-        const childIds: string[] = [];
-        for (const item of items.slice(0, 10)) {
+        // Multi-image Carousel flow (2-10 images) — create and wait for child containers concurrently
+        const childResults = await Promise.all(items.slice(0, 10).map(async (item) => {
           const childParams = new URLSearchParams({
             is_carousel_item: 'true',
             access_token: accessToken,
@@ -369,15 +369,27 @@ export class InstagramAdapter implements PlatformAdapter {
           });
           if (!childRes.ok) {
             const errJson = await childRes.json().catch(() => ({}));
-            return this.containerFailure(childRes.status, errJson, `Instagram carousel item creation failed (${childRes.status})`);
+            return {
+              ok: false as const,
+              result: this.containerFailure(childRes.status, errJson, `Instagram carousel item creation failed (${childRes.status})`),
+            };
           }
           const childData = await childRes.json();
           if (typeof childData.id !== 'string' || !childData.id) {
-            return { success: false, errorCode: 'IG_CONTAINER_NOT_READY', errorMessage: 'Instagram did not return a carousel item container.' };
+            return {
+              ok: false as const,
+              result: { success: false, errorCode: 'IG_CONTAINER_NOT_READY', errorMessage: 'Instagram did not return a carousel item container.' },
+            };
           }
           const childWait = await this.waitForContainer(baseUrl, childData.id, accessToken, item.type === 'video');
-          if (!childWait.ready) return childWait.result;
-          childIds.push(childData.id);
+          if (!childWait.ready) return { ok: false as const, result: childWait.result };
+          return { ok: true as const, id: childData.id };
+        }));
+
+        const childIds: string[] = [];
+        for (const entry of childResults) {
+          if (!entry.ok) return entry.result;
+          childIds.push(entry.id);
         }
 
         const carouselParams = new URLSearchParams({

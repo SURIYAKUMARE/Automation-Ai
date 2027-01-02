@@ -198,14 +198,16 @@ export class FacebookAdapter implements PlatformAdapter {
     const version = process.env.META_GRAPH_VERSION || 'v23.0';
 
     try {
-      // Multi-photo album post (2+ images)
+      // Multi-photo album post (2+ images) — upload concurrently while preserving order
       if (mediaItems && mediaItems.length > 1) {
-        const mediaIds: string[] = [];
-        for (const item of mediaItems.slice(0, 10)) {
-          const uploaded = await this.uploadUnpublishedPhoto(version, accountId, accessToken, item.url);
-          if ('success' in uploaded) return uploaded;
-          mediaIds.push(uploaded.id);
-        }
+        const uploads = await Promise.all(
+          mediaItems.slice(0, 10).map((item) =>
+            this.uploadUnpublishedPhoto(version, accountId, accessToken, item.url)
+          )
+        );
+        const failedUpload = uploads.find((u): u is PublishResult => 'success' in u);
+        if (failedUpload) return failedUpload;
+        const mediaIds = (uploads as { id: string }[]).map((u) => u.id);
 
         const feedParams = new URLSearchParams({
           access_token: accessToken,

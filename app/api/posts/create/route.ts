@@ -125,14 +125,23 @@ export async function POST(req: NextRequest) {
       duration_seconds?: number;
       video_codec?: string;
     };
+    const [mediaResult, accountsResult] = await Promise.all([
+      resolvedAssetIds.length > 0
+        ? db.from('media_assets')
+            .select('id,mime_type,media_type,width,height,duration_seconds,video_codec')
+            .in('id', resolvedAssetIds)
+            .eq('user_id', user.id)
+        : Promise.resolve({ data: [] as MediaCompatRow[], error: null }),
+      db.from('social_accounts')
+        .select('id, platform')
+        .eq('user_id', user.id)
+        .in('platform', post.targetPlatforms)
+        .eq('status', 'active'),
+    ]);
+    if (mediaResult.error) throw mediaResult.error;
     let orderedMedia: MediaCompatRow[] = [];
     if (resolvedAssetIds.length > 0) {
-      const { data, error } = await db.from('media_assets')
-        .select('id,mime_type,media_type,width,height,duration_seconds,video_codec')
-        .in('id', resolvedAssetIds)
-        .eq('user_id', user.id);
-      if (error) throw error;
-      const byId = new Map(((data || []) as MediaCompatRow[]).map((item) => [item.id, item]));
+      const byId = new Map(((mediaResult.data || []) as MediaCompatRow[]).map((item) => [item.id, item]));
       orderedMedia = resolvedAssetIds
         .map((assetId) => byId.get(assetId))
         .filter((item): item is MediaCompatRow => Boolean(item));
@@ -183,15 +192,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { data: allActiveAccounts, error: accountError } = await db
-      .from('social_accounts')
-      .select('id, platform')
-      .eq('user_id', user.id)
-      .in('platform', post.targetPlatforms)
-      .eq('status', 'active');
-    if (accountError) throw accountError;
-
-    const available = allActiveAccounts || [];
+    if (accountsResult.error) throw accountsResult.error;
+    const available = accountsResult.data || [];
     if (!post.draft && post.accountIds?.some((id) => !available.some((account) => account.id === id))) {
       return NextResponse.json({ error: 'A selected account is unavailable. Choose an active account in your workspace.' }, { status: 409 });
     }

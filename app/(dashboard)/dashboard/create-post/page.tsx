@@ -115,6 +115,8 @@ export default function CreatePostPage() {
   const savedAssetId = primaryMedia?.assetId;
   const createdBlobUrls = React.useRef<Set<string>>(new Set());
   const uploadedAssetsCache = React.useRef<Map<File, string>>(new Map());
+  const inFlightUploadsRef = React.useRef<Map<File, Promise<string>>>(new Map());
+  const uploadControllersRef = React.useRef<Map<File, AbortController>>(new Map());
 
   // Platform selection
   const [accounts, setAccounts] = React.useState<Destination[]>([]);
@@ -496,94 +498,163 @@ export default function CreatePostPage() {
     }
   }
 
-  async function storeFile(file: File) {
+  const cancelFileUpload = (file?: File) => {
+    if (!file) return;
+    const controller = uploadControllersRef.current.get(file);
+    if (controller) {
+      controller.abort();
+      uploadControllersRef.current.delete(file);
+    }
+    inFlightUploadsRef.current.delete(file);
+  };
+
+  async function storeFile(file: File, options?: { background?: boolean }) {
     const cachedId = uploadedAssetsCache.current.get(file);
     if (cachedId) return cachedId;
-    setUploadProgress(0);
-    try {
-      const dims = await measureMediaFile(file);
-      const isVidFile = file.type.startsWith("video/");
-      // 1. Direct Supabase Storage Upload
+    const existingPromise = inFlightUploadsRef.current.get(file);
+    if (existingPromise) return existingPromise;
+
+    const isBackground = Boolean(options?.background);
+    const controller = new AbortController();
+    uploadControllersRef.current.set(file, controller);
+    if (!isBackground) setUploadProgress(0);
+
+    const task = (async (): Promise<string> => {
       try {
-        const directInitRes = await fetch("/api/media/direct-upload", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fileName: file.name, fileType: file.type || "application/octet-stream", fileSize: file.size }),
-        });
+        const isVidFile = file.type.startsWith("video/");
+        // Run local metadata inspection and signed-URL initialization concurrently
+        const [dims, directInitRes] = await Promise.all([
+          measureMediaFile(file),
+          fetch("/api/media/direct-upload", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fileName: file.name, fileType: file.type || "application/octet-stream", fileSize: file.size }),
+            signal: controller.signal,
+          }).catch(() => null),
+        ]);
 
-        if (directInitRes.ok) {
-          const directData = await directInitRes.json();
-          if (directData.signedUrl && directData.path) {
-            await new Promise<void>((resolve, reject) => {
-              const xhr = new XMLHttpRequest();
-              uploadRequest.current = xhr;
-              xhr.open("PUT", directData.signedUrl);
-              xhr.setRequestHeader("Content-Type", directData.fileType || file.type || "application/octet-stream");
-              xhr.upload.onprogress = (event) => {
-                if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
-              };
-              xhr.onload = () => {
-                if (xhr.status >= 200 && xhr.status < 300) resolve();
-                else reject(new Error("Direct upload failed with status " + xhr.status));
-              };
-              xhr.onerror = () => reject(new Error("Network error during direct storage upload"));
-              xhr.onabort = () => reject(new Error("Direct storage upload cancelled"));
-              xhr.send(file);
-            });
+        if (controller.signal.aborted) throw new Error("Upload cancelled");
 
-            const completeRes = await fetch("/api/media/direct-upload", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                path: directData.path,
-                fileName: file.name,
-                fileType: directData.fileType || file.type,
-                fileSize: file.size,
-                width: dims.width || (isVidFile ? 1920 : 1080),
-                height: dims.height || (isVidFile ? 1080 : 1080),
-                duration: isVidFile ? (dims.duration || 30) : null,
-              }),
-            });
+        // 1. Direct Supabase Storage Upload
+        try {
+          if (directInitRes?.ok) {
+            const directData = await directInitRes.json();
+            if (directData.signedUrl && directData.path) {
+              await new Promise<void>((resolve, reject) => {
+                const xhr = new XMLHttpRequest();
+                const onAbort = () => xhr.abort();
+                controller.signal.addEventListener("abort", onAbort, { once: true });
+                if (!isBackground) uploadRequest.current = xhr;
+                xhr.open("PUT", directData.signedUrl);
+                xhr.setRequestHeader("Content-Type", directData.fileType || file.type || "application/octet-stream");
+                xhr.upload.onprogress = (event) => {
+                  if (!isBackground && event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
+                };
+                xhr.onload = () => {
+                  controller.signal.removeEventListener("abort", onAbort);
+                  if (xhr.status >= 200 && xhr.status < 300) resolve();
+                  else reject(new Error("Direct upload failed with status " + xhr.status));
+                };
+                xhr.onerror = () => {
+                  controller.signal.removeEventListener("abort", onAbort);
+                  reject(new Error("Network error during direct storage upload"));
+                };
+                xhr.onabort = () => {
+                  controller.signal.removeEventListener("abort", onAbort);
+                  reject(new Error("Direct storage upload cancelled"));
+                };
+                xhr.send(file);
+              });
 
-            if (completeRes.ok) {
-              const assetData = await completeRes.json();
-              if (assetData.asset?.id) {
-                uploadedAssetsCache.current.set(file, assetData.asset.id);
-                return assetData.asset.id as string;
+              const completeRes = await fetch("/api/media/direct-upload", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  path: directData.path,
+                  fileName: file.name,
+                  fileType: directData.fileType || file.type,
+                  fileSize: file.size,
+                  width: dims.width || (isVidFile ? 1920 : 1080),
+                  height: dims.height || (isVidFile ? 1080 : 1080),
+                  duration: isVidFile ? (dims.duration || 30) : null,
+                }),
+                signal: controller.signal,
+              });
+
+              if (completeRes.ok) {
+                const assetData = await completeRes.json();
+                if (assetData.asset?.id) {
+                  uploadedAssetsCache.current.set(file, assetData.asset.id);
+                  return assetData.asset.id as string;
+                }
               }
             }
           }
+        } catch (directErr) {
+          if (controller.signal.aborted) throw new Error("Upload cancelled");
+          console.warn("Direct upload fallback to standard API route:", directErr);
         }
-      } catch (directErr) {
-        console.warn("Direct upload fallback to standard API route:", directErr);
-      }
 
-      // 2. Standard Fallback
-      const form = new FormData();
-      form.append("file", file);
-      const id = await new Promise<string>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        uploadRequest.current = xhr;
-        xhr.open("POST", "/api/media/upload");
-        xhr.responseType = "json";
-        xhr.upload.onprogress = (event) => {
-          if (event.lengthComputable) setUploadProgress(Math.round(event.loaded / event.total * 100));
-        };
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.asset?.id) resolve(xhr.response.asset.id);
-          else reject(new Error(xhr.response?.error || "Media upload failed"));
-        };
-        xhr.onerror = () => reject(new Error("Could not reach the upload service"));
-        xhr.onabort = () => reject(new Error("Upload cancelled"));
-        xhr.send(form);
-      });
-      uploadedAssetsCache.current.set(file, id);
-      return id;
-    } finally {
-      uploadRequest.current = null;
-      setUploadProgress(null);
-    }
+        if (controller.signal.aborted) throw new Error("Upload cancelled");
+
+        // 2. Standard Fallback
+        const form = new FormData();
+        form.append("file", file);
+        const id = await new Promise<string>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          const onAbort = () => xhr.abort();
+          controller.signal.addEventListener("abort", onAbort, { once: true });
+          if (!isBackground) uploadRequest.current = xhr;
+          xhr.open("POST", "/api/media/upload");
+          xhr.responseType = "json";
+          xhr.upload.onprogress = (event) => {
+            if (!isBackground && event.lengthComputable) setUploadProgress(Math.round(event.loaded / event.total * 100));
+          };
+          xhr.onload = () => {
+            controller.signal.removeEventListener("abort", onAbort);
+            if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.asset?.id) resolve(xhr.response.asset.id);
+            else reject(new Error(xhr.response?.error || "Media upload failed"));
+          };
+          xhr.onerror = () => {
+            controller.signal.removeEventListener("abort", onAbort);
+            reject(new Error("Could not reach the upload service"));
+          };
+          xhr.onabort = () => {
+            controller.signal.removeEventListener("abort", onAbort);
+            reject(new Error("Upload cancelled"));
+          };
+          xhr.send(form);
+        });
+        uploadedAssetsCache.current.set(file, id);
+        return id;
+      } finally {
+        if (uploadControllersRef.current.get(file) === controller) {
+          uploadControllersRef.current.delete(file);
+          inFlightUploadsRef.current.delete(file);
+        }
+        if (!isBackground) {
+          uploadRequest.current = null;
+          setUploadProgress(null);
+        }
+      }
+    })();
+
+    inFlightUploadsRef.current.set(file, task);
+    return task;
   }
+
+  const preUploadFiles = (files: File[]) => {
+    for (const file of files) {
+      if (uploadedAssetsCache.current.has(file) || inFlightUploadsRef.current.has(file)) continue;
+      void storeFile(file, { background: true })
+        .then((id) => {
+          setMediaItems((prev) => prev.map((entry) => (entry.file === file && !entry.assetId ? { ...entry, assetId: id } : entry)));
+        })
+        .catch(() => {
+          // Silent background pre-upload; handleSubmit retries with visible error if still needed.
+        });
+    }
+  };
 
   async function publishUpload(file: File) {
     setIsPublishing(true);
@@ -633,6 +704,7 @@ export default function CreatePostPage() {
       if (rawFiles.length > 1 || (append && mediaItems.some((m) => !m.isVideo))) {
         toast("Attached video alone (social networks do not mix photos and video in the same carousel).", { icon: "🎬" });
       }
+      mediaItems.forEach((m) => cancelFileUpload(m.file));
       clearGeneratedCaptions();
       setAutoUploadError(null);
       const basePlatforms = selectedPlatforms.length ? selectedPlatforms : [activeTab];
@@ -657,9 +729,12 @@ export default function CreatePostPage() {
       }]);
       toast("Video attached: YouTube, Instagram Reels, Facebook, LinkedIn & WhatsApp ready!", { icon: "🎬", duration: 3500 });
       if (publishThisUpload) void publishUpload(firstVid);
-      else if (autoGenerate) {
-        destinationChosen.current = true;
-        void handleGenerateAI([firstVid], targetPlatforms);
+      else {
+        preUploadFiles([firstVid]);
+        if (autoGenerate) {
+          destinationChosen.current = true;
+          void handleGenerateAI([firstVid], targetPlatforms);
+        }
       }
       return;
     }
@@ -683,30 +758,33 @@ export default function CreatePostPage() {
       toast.info(`Capped to 10 photos (selected first ${availableSlots} additional photo${availableSlots === 1 ? "" : "s"}).`);
     }
 
-    if (!append) clearGeneratedCaptions();
+    if (!append) {
+      mediaItems.forEach((m) => cancelFileUpload(m.file));
+      clearGeneratedCaptions();
+    }
     setAutoUploadError(null);
 
-    const newEntries: SelectedMediaEntry[] = [];
-    for (let idx = 0; idx < acceptedImages.length; idx++) {
-      const rawFile = acceptedImages[idx];
-      let formatted = rawFile;
-      try {
-        const res = await formatImageForInstagram(rawFile);
-        if (res !== rawFile) formatted = res;
-      } catch {
-        // Fall back to original file
-      }
-      const objectUrl = URL.createObjectURL(formatted);
-      createdBlobUrls.current.add(objectUrl);
-      newEntries.push({
-        key: `${rawFile.name}-${objectUrl}-${idx}`,
-        file: formatted,
-        rawFile,
-        previewUrl: objectUrl,
-        isVideo: false,
-        name: rawFile.name,
-      });
-    }
+    const newEntries: SelectedMediaEntry[] = await Promise.all(
+      acceptedImages.map(async (rawFile, idx) => {
+        let formatted = rawFile;
+        try {
+          const res = await formatImageForInstagram(rawFile);
+          if (res !== rawFile) formatted = res;
+        } catch {
+          // Fall back to original file
+        }
+        const objectUrl = URL.createObjectURL(formatted);
+        createdBlobUrls.current.add(objectUrl);
+        return {
+          key: `${rawFile.name}-${objectUrl}-${idx}`,
+          file: formatted,
+          rawFile,
+          previewUrl: objectUrl,
+          isVideo: false,
+          name: rawFile.name,
+        };
+      })
+    );
 
     const combined = [...existingPhotos, ...newEntries].slice(0, 10);
     setMediaItems(combined);
@@ -737,10 +815,13 @@ export default function CreatePostPage() {
 
     if (publishThisUpload && combined.length === 1 && combined[0].file) {
       void publishUpload(combined[0].file);
-    } else if (autoGenerate) {
-      destinationChosen.current = true;
-      const allPhotosForAi = combined.map((e) => e.rawFile || e.file).filter((f): f is File => Boolean(f));
-      void handleGenerateAI(allPhotosForAi.length ? allPhotosForAi : acceptedImages, targetPlatforms);
+    } else {
+      preUploadFiles(newEntries.map((e) => e.file).filter((f): f is File => Boolean(f)));
+      if (autoGenerate) {
+        destinationChosen.current = true;
+        const allPhotosForAi = combined.map((e) => e.rawFile || e.file).filter((f): f is File => Boolean(f));
+        void handleGenerateAI(allPhotosForAi.length ? allPhotosForAi : acceptedImages, targetPlatforms);
+      }
     }
   };
 
@@ -752,6 +833,7 @@ export default function CreatePostPage() {
     if (isGenerating || isPublishing) return;
     setMediaItems((prev) => {
       const target = prev[index];
+      cancelFileUpload(target?.file);
       if (target?.previewUrl?.startsWith("blob:")) {
         URL.revokeObjectURL(target.previewUrl);
         createdBlobUrls.current.delete(target.previewUrl);
@@ -1053,22 +1135,24 @@ export default function CreatePostPage() {
     setIsPublishing(true);
     const notice = toast.loading(isDraft ? "Saving draft..." : customSchedule ? "Scheduling post..." : "Publishing to channels...");
     try {
-      const assetIds: string[] = [];
+      let assetIds: string[] = [];
       if (mediaItems.length > 0) {
-        const updatedEntries = [...mediaItems];
-        for (let i = 0; i < updatedEntries.length; i++) {
-          const item = updatedEntries[i];
-          if (item.assetId) {
-            assetIds.push(item.assetId);
-          } else if (item.file) {
-            if (updatedEntries.length > 1) {
-              toast.loading(`Uploading media ${i + 1} of ${updatedEntries.length}...`, { id: notice });
-            }
-            const id = await storeFile(item.file);
-            updatedEntries[i] = { ...item, assetId: id };
-            assetIds.push(id);
-          }
+        const uncachedCount = mediaItems.filter((item) => !item.assetId && item.file && !uploadedAssetsCache.current.has(item.file)).length;
+        if (uncachedCount > 1) {
+          toast.loading(`Uploading ${uncachedCount} media files in parallel...`, { id: notice });
         }
+        const resolvedPairs = await Promise.all(
+          mediaItems.map(async (item) => {
+            if (item.assetId) return { entry: item, id: item.assetId };
+            if (!item.file) return { entry: item, id: undefined };
+            const cached = uploadedAssetsCache.current.get(item.file);
+            if (cached) return { entry: { ...item, assetId: cached }, id: cached };
+            const id = await storeFile(item.file);
+            return { entry: { ...item, assetId: id }, id };
+          })
+        );
+        const updatedEntries = resolvedPairs.map((pair) => pair.entry);
+        assetIds = resolvedPairs.map((pair) => pair.id).filter((id): id is string => Boolean(id));
         setMediaItems(updatedEntries);
       }
       const mediaAssetId = assetIds[0];
@@ -1133,73 +1217,89 @@ export default function CreatePostPage() {
           )
         : [];
 
-      // If social platforms are selected, persist campaign via posts API
-      let data: any = null;
-      if (hasSocial) {
-        const res = await fetch("/api/posts/create", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: postTitle,
-            status: isDraft ? "draft" : review ? "pending" : customSchedule ? "scheduled" : "queued",
-            draft: isDraft,
-            replaceDraft: Boolean(draftId),
-            requestId: draftId || undefined,
-            publishingMode: review ? "manual_approval" : "automatic",
-            queueNext,
-            targetPlatforms: socialPlatforms,
-            accountIds: targets.map((t) => t.social_account_id),
-            mediaAssetId: mediaAssetId || null,
-            mediaAssetIds: assetIds,
-            variants: postVariants,
-            postVariants: postVariants,
-            postTargets: isDraft ? [] : targets,
-            scheduledFor: customSchedule ? new Date(scheduledDateTime).toISOString() : null,
-            recurrences,
-          }),
-        });
+      // Dispatch social platforms and OpenWA WhatsApp concurrently for lowest publish latency
+      const socialPromise: Promise<{ ok: boolean; data: any; errorMsg?: string }> = hasSocial
+        ? (async () => {
+            try {
+              const res = await fetch("/api/posts/create", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  title: postTitle,
+                  status: isDraft ? "draft" : review ? "pending" : customSchedule ? "scheduled" : "queued",
+                  draft: isDraft,
+                  replaceDraft: Boolean(draftId),
+                  requestId: draftId || undefined,
+                  publishingMode: review ? "manual_approval" : "automatic",
+                  queueNext,
+                  targetPlatforms: socialPlatforms,
+                  accountIds: targets.map((t) => t.social_account_id),
+                  mediaAssetId: mediaAssetId || null,
+                  mediaAssetIds: assetIds,
+                  variants: postVariants,
+                  postVariants: postVariants,
+                  postTargets: isDraft ? [] : targets,
+                  scheduledFor: customSchedule ? new Date(scheduledDateTime).toISOString() : null,
+                  recurrences,
+                }),
+              });
+              const payload = await res.json().catch(() => null);
+              if (!res.ok) return { ok: false, data: payload, errorMsg: payload?.error || "Failed to save post" };
+              return { ok: true, data: payload };
+            } catch (err) {
+              return { ok: false, data: null, errorMsg: err instanceof Error ? err.message : "Failed to save post" };
+            }
+          })()
+        : Promise.resolve({ ok: true, data: null });
 
-        data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to save post");
-      }
+      const waPromise: Promise<{ dispatched: boolean; errorMsg: string }> =
+        hasWhatsApp && !isDraft
+          ? (async () => {
+              try {
+                const waAccount = accounts.find((a) => a.platform === "whatsapp");
+                if (!waAccount) throw new Error("Link a WhatsApp device before sending.");
+                const waText = platformContents.whatsapp.caption.trim() ||
+                               platformContents[titlePlatform]?.caption?.trim() ||
+                               topicPrompt.trim();
+                const waRawTags = platformContents.whatsapp.hashtags.trim();
+                const waTags = autoIncludeRathinamTags
+                  ? mergeHashtags(waRawTags, RATHINAM_DEFAULT_AUTO_TAGS, 30, false)
+                  : waRawTags;
+                const fullMessage = [waText, waTags].filter(Boolean).join("\n\n");
 
-      // If WhatsApp is selected, dispatch message + uploaded media assets directly via OpenWA
-      let waDispatched = false;
-      let waErrorMsg = "";
-      if (hasWhatsApp && !isDraft) {
-        try {
-          const waAccount = accounts.find((a) => a.platform === "whatsapp");
-          if (!waAccount) throw new Error("Link a WhatsApp device before sending.");
-          const waText = platformContents.whatsapp.caption.trim() ||
-                         platformContents[titlePlatform]?.caption?.trim() ||
-                         topicPrompt.trim();
-          const waRawTags = platformContents.whatsapp.hashtags.trim();
-          const waTags = autoIncludeRathinamTags
-            ? mergeHashtags(waRawTags, RATHINAM_DEFAULT_AUTO_TAGS, 30, false)
-            : waRawTags;
-          const fullMessage = [waText, waTags].filter(Boolean).join("\n\n");
+                const waRes = await fetch("/api/whatsapp/send", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    phoneNumber: whatsappPhone,
+                    sessionId: waAccount.id.replace(/^whatsapp-/, ""),
+                    message: fullMessage,
+                    ...(assetIds.length > 0 ? { mediaAssetIds: assetIds } : {}),
+                  }),
+                });
+                const waData = await waRes.json().catch(() => ({}));
+                if (waRes.ok && waData.success) {
+                  return { dispatched: true, errorMsg: "" };
+                }
+                const msg = waData.error || "WhatsApp rejected the delivery.";
+                console.warn("WhatsApp publish warning:", msg);
+                return { dispatched: false, errorMsg: msg };
+              } catch (waErr) {
+                const msg = waErr instanceof Error ? waErr.message : "WhatsApp dispatch error";
+                console.warn("WhatsApp dispatch error:", waErr);
+                return { dispatched: false, errorMsg: msg };
+              }
+            })()
+          : Promise.resolve({ dispatched: false, errorMsg: "" });
 
-          const waRes = await fetch("/api/whatsapp/send", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              phoneNumber: whatsappPhone,
-              sessionId: waAccount.id.replace(/^whatsapp-/, ""),
-              message: fullMessage,
-              ...(assetIds.length > 0 ? { mediaAssetIds: assetIds } : {}),
-            }),
-          });
-          const waData = await waRes.json();
-          if (waRes.ok && waData.success) {
-            waDispatched = true;
-          } else {
-            waErrorMsg = waData.error || "WhatsApp rejected the delivery.";
-            console.warn("WhatsApp publish warning:", waData.error || waData);
-          }
-        } catch (waErr) {
-          waErrorMsg = waErr instanceof Error ? waErr.message : "WhatsApp dispatch error";
-          console.warn("WhatsApp dispatch error:", waErr);
-        }
+      const [socialResult, waResult] = await Promise.all([socialPromise, waPromise]);
+      const data = socialResult.data;
+      const waDispatched = waResult.dispatched;
+      const waErrorMsg = waResult.errorMsg;
+
+      if (hasSocial && !socialResult.ok) {
+        const suffix = waDispatched ? " (WhatsApp was already sent.)" : "";
+        throw new Error(`${socialResult.errorMsg || "Failed to save post"}${suffix}`);
       }
 
       if (!hasSocial && hasWhatsApp) {

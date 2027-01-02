@@ -7,30 +7,30 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser(req);
     if (!user) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
-    const userId = user.id;
 
     const supabase = createAdminClient();
     const { data: account } = await supabase
       .from('social_accounts')
-      .select('*')
-      .eq('user_id', userId)
+      .select('id,external_account_id,encrypted_access_token')
+      .eq('user_id', user.id)
       .eq('platform', 'facebook')
       .eq('status', 'active')
+      .order('created_at', { ascending: false })
+      .order('id')
+      .limit(1)
       .maybeSingle();
 
     if (!account) {
-      return NextResponse.json({
-        connected: false,
-        insights: null,
-      });
+      return NextResponse.json({ connected: false, insights: null });
     }
 
+    const version = process.env.META_GRAPH_VERSION || 'v23.0';
     try {
       const accessToken = decryptToken(account.encrypted_access_token);
-      const pageId = account.external_account_id;
-
+      const pageId = encodeURIComponent(account.external_account_id);
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${pageId}/insights?metric=page_impressions,page_engaged_users&period=day&access_token=${accessToken}`
+        `https://graph.facebook.com/${version}/${pageId}/insights?metric=page_views_total,page_post_engagements&period=day`,
+        { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(10_000) }
       );
 
       if (res.ok) {
@@ -38,18 +38,13 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ connected: true, insights: data.data || [] });
       }
     } catch {
-      // Return empty if API call fails
+      // Return honest unavailable status below
     }
 
-    return NextResponse.json({
-      connected: true,
-      insights: {
-        page_impressions: 0,
-        page_engaged_users: 0,
-        post_reach: 0,
-        synced_at: new Date().toISOString(),
-      },
-    });
+    return NextResponse.json(
+      { connected: true, insights: null, error: 'Facebook insights are unavailable for this connection.' },
+      { status: 502 }
+    );
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

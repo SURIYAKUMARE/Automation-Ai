@@ -1,21 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { decryptToken } from '@/lib/security/encryption';
 import { getSessionUser } from '@/lib/auth/session';
 
 export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser(req);
     if (!user) return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
-    const userId = user.id;
 
     const supabase = createAdminClient();
-    const { data: account, error } = await supabase
+    const { data: account } = await supabase
       .from('social_accounts')
-      .select('*')
-      .eq('user_id', userId)
+      .select('id,external_account_id,account_name,account_handle,avatar_url,granted_scopes,last_validated_at,status')
+      .eq('user_id', user.id)
       .eq('platform', 'instagram')
       .eq('status', 'active')
+      .order('created_at', { ascending: false })
+      .order('id')
+      .limit(1)
       .maybeSingle();
 
     if (!account) {
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
         connected: false,
         account: null,
         message: 'No Instagram account currently connected',
-        connectUrl: `/api/oauth/instagram/authorize?userId=${userId}`,
+        connectUrl: '/api/oauth/instagram',
       });
     }
 

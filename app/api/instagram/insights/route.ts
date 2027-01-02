@@ -30,10 +30,17 @@ export async function GET(req: NextRequest) {
       const accessToken = await getAccountAccessToken(supabase, account);
       const igId = account.external_account_id;
 
-      const res = await fetch(
-        `${instagramGraphBase(account.metadata)}/${igId}/insights?metric=impressions,reach,profile_views&period=day`,
+      const base = `${instagramGraphBase(account.metadata)}/${encodeURIComponent(igId)}/insights`;
+      let res = await fetch(
+        `${base}?metric=reach,views,total_interactions&period=day&metric_type=total_value`,
         { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(10_000) }
       );
+      if (!res.ok) {
+        res = await fetch(
+          `${base}?metric=reach&period=day`,
+          { headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(10_000) }
+        );
+      }
 
       if (res.ok) {
         const data = await res.json();
